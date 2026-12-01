@@ -1,15 +1,35 @@
-import { Home, Image as ImageIcon, MapPin, Plus, Search } from 'lucide-react';
+import { Home, Image as ImageIcon, MapPin, Plus, RotateCcw, Search } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch, formatINR } from '../lib/api.ts';
 import {
+  INVENTORY_AREA_UOMS,
   PROJECT_SUBTYPES_BY_TYPE,
   PROPERTY_AVAILABILITY_STATUSES,
+  PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
+  type InventoryAreaUom,
   type MasterItem,
   type ProjectRecord,
   type PropertyRecord,
 } from '../types.ts';
 import { PropertyFormModal } from './PropertyFormModal.tsx';
+
+function parseRupeeInput(val: string): number | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
+}
+
+function formatCompactBudget(amount: number | null): string {
+  if (amount === null || !Number.isFinite(amount) || amount <= 0) return '';
+  const trim = (n: number) => n.toFixed(2).replace(/\.?0+$/, '');
+  if (amount >= 10000000) return `₹${trim(amount / 10000000)}Cr`;
+  if (amount >= 100000) return `₹${trim(amount / 100000)}L`;
+  if (amount >= 1000) return `₹${trim(amount / 1000)}K`;
+  return `₹${Math.round(amount).toLocaleString('en-IN')}`;
+}
 
 interface PropertiesViewProps {
   masters: MasterItem[];
@@ -44,6 +64,13 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
   const [subtypeFilter, setSubtypeFilter] = useState('');
   const [ownershipFilter, setOwnershipFilter] = useState('');
   const [localityFilter, setLocalityFilter] = useState('');
+  const [bhkFilter, setBhkFilter] = useState('');
+  const [furnishingFilter, setFurnishingFilter] = useState('');
+  const [sizeMin, setSizeMin] = useState('');
+  const [sizeMax, setSizeMax] = useState('');
+  const [sizeUom, setSizeUom] = useState<InventoryAreaUom | ''>('');
+  const [budgetMin, setBudgetMin] = useState('');
+  const [budgetMax, setBudgetMax] = useState('');
 
   const [showCreate, setShowCreate] = useState(Boolean(preselectedProjectForCreate));
 
@@ -54,7 +81,18 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
   }, [preselectedProjectForCreate]);
 
   const localities = useMemo(
-    () => masters.filter((m) => m.category === 'locality' && m.is_active === 1),
+    () =>
+      masters
+        .filter((m) => m.category === 'locality' && m.is_active === 1)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [masters]
+  );
+
+  const bhkOptions = useMemo(
+    () =>
+      masters
+        .filter((m) => m.category === 'bhk_config' && m.is_active === 1)
+        .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
     [masters]
   );
 
@@ -62,6 +100,9 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     () => [...PROJECT_SUBTYPES_BY_TYPE.Residential, ...PROJECT_SUBTYPES_BY_TYPE.Commercial],
     []
   );
+
+  const budgetMinInr = useMemo(() => parseRupeeInput(budgetMin), [budgetMin]);
+  const budgetMaxInr = useMemo(() => parseRupeeInput(budgetMax), [budgetMax]);
 
   const loadProperties = useCallback(async () => {
     setLoading(true);
@@ -75,6 +116,13 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
       if (subtypeFilter) qs.set('property_subtype', subtypeFilter);
       if (ownershipFilter) qs.set('ownership_type', ownershipFilter);
       if (localityFilter) qs.set('locality', localityFilter);
+      if (bhkFilter) qs.set('bhk_config', bhkFilter);
+      if (furnishingFilter) qs.set('furnishing_status', furnishingFilter);
+      if (sizeMin.trim()) qs.set('size_min', sizeMin.trim());
+      if (sizeMax.trim()) qs.set('size_max', sizeMax.trim());
+      if (sizeUom) qs.set('size_uom', sizeUom);
+      if (budgetMinInr !== null) qs.set('budget_min', String(budgetMinInr));
+      if (budgetMaxInr !== null) qs.set('budget_max', String(budgetMaxInr));
 
       const [propRes, projRes] = await Promise.all([
         apiFetch<{ properties: PropertyRecord[] }>(`/api/properties?${qs.toString()}`),
@@ -87,11 +135,60 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [search, projectFilter, txFilter, statusFilter, subtypeFilter, ownershipFilter, localityFilter]);
+  }, [
+    search,
+    projectFilter,
+    txFilter,
+    statusFilter,
+    subtypeFilter,
+    ownershipFilter,
+    localityFilter,
+    bhkFilter,
+    furnishingFilter,
+    sizeMin,
+    sizeMax,
+    sizeUom,
+    budgetMinInr,
+    budgetMaxInr,
+  ]);
 
   useEffect(() => {
     loadProperties();
   }, [loadProperties, refreshSignal]);
+
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      projectFilter ||
+      txFilter ||
+      statusFilter ||
+      subtypeFilter ||
+      ownershipFilter ||
+      localityFilter ||
+      bhkFilter ||
+      furnishingFilter ||
+      sizeMin.trim() ||
+      sizeMax.trim() ||
+      sizeUom ||
+      budgetMin.trim() ||
+      budgetMax.trim()
+  );
+
+  const resetFilters = () => {
+    setSearch('');
+    setProjectFilter('');
+    setTxFilter('');
+    setStatusFilter('');
+    setSubtypeFilter('');
+    setOwnershipFilter('');
+    setLocalityFilter('');
+    setBhkFilter('');
+    setFurnishingFilter('');
+    setSizeMin('');
+    setSizeMax('');
+    setSizeUom('');
+    setBudgetMin('');
+    setBudgetMax('');
+  };
 
   const counts = useMemo(() => {
     return {
@@ -155,9 +252,9 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
       </div>
 
       {/* Filter Bar */}
-      <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-2.5">
-          <div className="relative lg:col-span-2">
+      <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 space-y-2.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="relative sm:col-span-2">
             <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#737373]" />
             <input
               type="text"
@@ -190,7 +287,9 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
             <option value="Sale">Sale</option>
             <option value="Rent">Rent</option>
           </select>
+        </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
@@ -218,38 +317,141 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
           </select>
 
           <select
-            value={ownershipFilter || localityFilter}
-            onChange={(e) => {
-              const val = e.target.value;
-              if (val.startsWith('own:')) {
-                setOwnershipFilter(val.slice(4));
-                setLocalityFilter('');
-              } else if (val.startsWith('loc:')) {
-                setLocalityFilter(val.slice(4));
-                setOwnershipFilter('');
-              } else {
-                setOwnershipFilter('');
-                setLocalityFilter('');
-              }
-            }}
+            value={ownershipFilter}
+            onChange={(e) => setOwnershipFilter(e.target.value)}
             className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
           >
-            <option value="">Ownership / Locality</option>
-            <optgroup label="Ownership Type">
-              {PROPERTY_OWNERSHIP_TYPES.map((o) => (
-                <option key={o} value={`own:${o}`}>
-                  {o}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Locality">
-              {localities.map((loc) => (
-                <option key={loc.id} value={`loc:${loc.name}`}>
-                  {loc.name}
-                </option>
-              ))}
-            </optgroup>
+            <option value="">All Ownership</option>
+            {PROPERTY_OWNERSHIP_TYPES.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
           </select>
+
+          <select
+            value={localityFilter}
+            onChange={(e) => setLocalityFilter(e.target.value)}
+            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+          >
+            <option value="">All Localities</option>
+            {localities.map((loc) => (
+              <option key={loc.id} value={loc.name}>
+                {loc.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={bhkFilter}
+            onChange={(e) => setBhkFilter(e.target.value)}
+            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+          >
+            <option value="">All BHK</option>
+            {bhkOptions.map((b) => (
+              <option key={b.id} value={b.name}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            value={furnishingFilter}
+            onChange={(e) => setFurnishingFilter(e.target.value)}
+            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+          >
+            <option value="">All Furnishing</option>
+            {PROPERTY_FURNISHING_OPTIONS.map((f) => (
+              <option key={f} value={f}>
+                {f}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Row 3: Size Range & Budget Range */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#F1F5F9] dark:border-[#1E3349]">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
+            <span className="text-[11px] font-semibold text-[#737373] px-1">Size:</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={sizeMin}
+              onChange={(e) => setSizeMin(e.target.value)}
+              placeholder="Min"
+              className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+            />
+            <span className="text-[11px] text-[#737373]">–</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={sizeMax}
+              onChange={(e) => setSizeMax(e.target.value)}
+              placeholder="Max"
+              className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+            />
+            <select
+              value={sizeUom}
+              onChange={(e) => setSizeUom(e.target.value as InventoryAreaUom | '')}
+              className="w-24 rounded border border-[#E2E8F0] bg-white px-1.5 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+            >
+              <option value="">Any UOM</option>
+              {INVENTORY_AREA_UOMS.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
+            <span className="text-[11px] font-semibold text-[#737373] px-1">Budget (₹):</span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={budgetMin}
+                onChange={(e) => setBudgetMin(e.target.value)}
+                placeholder="Min (e.g. 50000)"
+                className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+              />
+              {budgetMinInr !== null && budgetMinInr > 0 && (
+                <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
+                  {formatCompactBudget(budgetMinInr)}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] text-[#737373]">–</span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={budgetMax}
+                onChange={(e) => setBudgetMax(e.target.value)}
+                placeholder="Max (e.g. 5000000)"
+                className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+              />
+              {budgetMaxInr !== null && budgetMaxInr > 0 && (
+                <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
+                  {formatCompactBudget(budgetMaxInr)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-medium text-[#C99B56] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:hover:bg-[#1A2C40]"
+            >
+              <RotateCcw className="h-3 w-3" /> Reset
+            </button>
+          )}
         </div>
       </div>
 

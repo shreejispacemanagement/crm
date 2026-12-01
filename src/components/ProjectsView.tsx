@@ -1,13 +1,32 @@
-import { Building2, Image as ImageIcon, MapPin, Plus, Search, ShieldCheck } from 'lucide-react';
+import { Building2, Image as ImageIcon, MapPin, Plus, RotateCcw, Search, ShieldCheck } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiFetch } from '../lib/api.ts';
 import {
+  INVENTORY_AREA_UOMS,
   PROJECT_STATUS_OPTIONS,
   PROJECT_SUBTYPES_BY_TYPE,
+  type InventoryAreaUom,
   type MasterItem,
   type ProjectRecord,
 } from '../types.ts';
 import { ProjectFormModal } from './ProjectFormModal.tsx';
+
+function parseRupeeInput(val: string): number | null {
+  const trimmed = val.trim();
+  if (!trimmed) return null;
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num;
+}
+
+function formatCompactBudget(amount: number | null): string {
+  if (amount === null || !Number.isFinite(amount) || amount <= 0) return '';
+  const trim = (n: number) => n.toFixed(2).replace(/\.?0+$/, '');
+  if (amount >= 10000000) return `₹${trim(amount / 10000000)}Cr`;
+  if (amount >= 100000) return `₹${trim(amount / 100000)}L`;
+  if (amount >= 1000) return `₹${trim(amount / 1000)}K`;
+  return `₹${Math.round(amount).toLocaleString('en-IN')}`;
+}
 
 interface ProjectsViewProps {
   masters: MasterItem[];
@@ -34,12 +53,32 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [subtypeFilter, setSubtypeFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [localityFilter, setLocalityFilter] = useState('');
+  const [bhkFilter, setBhkFilter] = useState('');
+  const [sizeMin, setSizeMin] = useState('');
+  const [sizeMax, setSizeMax] = useState('');
+  const [sizeUom, setSizeUom] = useState<InventoryAreaUom | ''>('');
+  const [budgetMin, setBudgetMin] = useState('');
+  const [budgetMax, setBudgetMax] = useState('');
   const [showCreate, setShowCreate] = useState(false);
 
   const localities = useMemo(
-    () => masters.filter((m) => m.category === 'locality' && m.is_active === 1),
+    () =>
+      masters
+        .filter((m) => m.category === 'locality' && m.is_active === 1)
+        .sort((a, b) => a.name.localeCompare(b.name)),
     [masters]
   );
+
+  const bhkOptions = useMemo(
+    () =>
+      masters
+        .filter((m) => m.category === 'bhk_config' && m.is_active === 1)
+        .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
+    [masters]
+  );
+
+  const budgetMinInr = useMemo(() => parseRupeeInput(budgetMin), [budgetMin]);
+  const budgetMaxInr = useMemo(() => parseRupeeInput(budgetMax), [budgetMax]);
 
   const loadProjects = useCallback(async () => {
     setLoading(true);
@@ -51,6 +90,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       if (subtypeFilter) qs.set('property_subtype', subtypeFilter);
       if (statusFilter) qs.set('project_status', statusFilter);
       if (localityFilter) qs.set('locality', localityFilter);
+      if (bhkFilter && projectTypeFilter !== 'Commercial') qs.set('bhk', bhkFilter);
+      if (sizeMin.trim()) qs.set('size_min', sizeMin.trim());
+      if (sizeMax.trim()) qs.set('size_max', sizeMax.trim());
+      if (sizeUom) qs.set('size_uom', sizeUom);
+      if (budgetMinInr !== null) qs.set('budget_min', String(budgetMinInr));
+      if (budgetMaxInr !== null) qs.set('budget_max', String(budgetMaxInr));
       const res = await apiFetch<{ projects: ProjectRecord[]; propertyCounts: Record<string, number> }>(
         `/api/projects?${qs.toString()}`
       );
@@ -61,7 +106,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [search, projectTypeFilter, subtypeFilter, statusFilter, localityFilter]);
+  }, [
+    search,
+    projectTypeFilter,
+    subtypeFilter,
+    statusFilter,
+    localityFilter,
+    bhkFilter,
+    sizeMin,
+    sizeMax,
+    sizeUom,
+    budgetMinInr,
+    budgetMaxInr,
+  ]);
 
   useEffect(() => {
     loadProjects();
@@ -72,6 +129,34 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     if (projectTypeFilter === 'Commercial') return PROJECT_SUBTYPES_BY_TYPE.Commercial;
     return [...PROJECT_SUBTYPES_BY_TYPE.Residential, ...PROJECT_SUBTYPES_BY_TYPE.Commercial];
   }, [projectTypeFilter]);
+
+  const hasActiveFilters = Boolean(
+    search.trim() ||
+      projectTypeFilter ||
+      subtypeFilter ||
+      statusFilter ||
+      localityFilter ||
+      bhkFilter ||
+      sizeMin.trim() ||
+      sizeMax.trim() ||
+      sizeUom ||
+      budgetMin.trim() ||
+      budgetMax.trim()
+  );
+
+  const resetFilters = () => {
+    setSearch('');
+    setProjectTypeFilter('');
+    setSubtypeFilter('');
+    setStatusFilter('');
+    setLocalityFilter('');
+    setBhkFilter('');
+    setSizeMin('');
+    setSizeMax('');
+    setSizeUom('');
+    setBudgetMin('');
+    setBudgetMax('');
+  };
 
   const counts = useMemo(() => {
     const residential = projects.filter((p) => p.project_type === 'Residential').length;
@@ -126,7 +211,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       </div>
 
       {/* Filters */}
-      <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
+      <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 space-y-2.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
           <div className="relative lg:col-span-2">
             <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#737373]" />
@@ -142,8 +227,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <select
             value={projectTypeFilter}
             onChange={(e) => {
-              setProjectTypeFilter(e.target.value);
+              const next = e.target.value;
+              setProjectTypeFilter(next);
               setSubtypeFilter('');
+              if (next === 'Commercial') setBhkFilter('');
             }}
             className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
           >
@@ -190,6 +277,108 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               </option>
             ))}
           </select>
+        </div>
+
+        {/* Row 2: Residential BHK + Size Range + Budget Range */}
+        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#F1F5F9] dark:border-[#1E3349]">
+          {projectTypeFilter === 'Residential' && (
+            <select
+              value={bhkFilter}
+              onChange={(e) => setBhkFilter(e.target.value)}
+              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+            >
+              <option value="">All BHK</option>
+              {bhkOptions.map((b) => (
+                <option key={b.id} value={b.name}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Size Range Min & Max */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
+            <span className="text-[11px] font-semibold text-[#737373] px-1">Size:</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={sizeMin}
+              onChange={(e) => setSizeMin(e.target.value)}
+              placeholder="Min"
+              className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+            />
+            <span className="text-[11px] text-[#737373]">–</span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={sizeMax}
+              onChange={(e) => setSizeMax(e.target.value)}
+              placeholder="Max"
+              className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+            />
+            <select
+              value={sizeUom}
+              onChange={(e) => setSizeUom(e.target.value as InventoryAreaUom | '')}
+              className="w-24 rounded border border-[#E2E8F0] bg-white px-1.5 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+            >
+              <option value="">Any UOM</option>
+              {INVENTORY_AREA_UOMS.map((u) => (
+                <option key={u} value={u}>
+                  {u}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Budget Range Min & Max */}
+          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
+            <span className="text-[11px] font-semibold text-[#737373] px-1">Budget (₹):</span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={budgetMin}
+                onChange={(e) => setBudgetMin(e.target.value)}
+                placeholder="Min (e.g. 50000)"
+                className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+              />
+              {budgetMinInr !== null && budgetMinInr > 0 && (
+                <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
+                  {formatCompactBudget(budgetMinInr)}
+                </span>
+              )}
+            </div>
+            <span className="text-[11px] text-[#737373]">–</span>
+            <div className="flex items-center gap-1">
+              <input
+                type="number"
+                min="0"
+                step="any"
+                value={budgetMax}
+                onChange={(e) => setBudgetMax(e.target.value)}
+                placeholder="Max (e.g. 5000000)"
+                className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+              />
+              {budgetMaxInr !== null && budgetMaxInr > 0 && (
+                <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
+                  {formatCompactBudget(budgetMaxInr)}
+                </span>
+              )}
+            </div>
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-medium text-[#C99B56] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:hover:bg-[#1A2C40]"
+            >
+              <RotateCcw className="h-3 w-3" /> Reset
+            </button>
+          )}
         </div>
       </div>
 

@@ -1006,6 +1006,260 @@ async function fetchEntityImages(collectionName: 'projects' | 'properties', pare
   }
 }
 
+function parseBhkNumber(bhk: string | null | undefined): number | null {
+  if (!bhk) return null;
+  const match = String(bhk).trim().match(/^(\d+(?:\.\d+)?)/);
+  return match ? Number(match[1]) : null;
+}
+
+function areaToSqFt(value: number, uom: InventoryAreaUom | string | null | undefined): number {
+  if (uom === 'Sq. Yard') return value * 9;
+  if (uom === 'Sq. Meter') return value * 10.7639104;
+  return value;
+}
+
+function rateToPerSqFt(rate: number, rateUom: InventoryRateUom | string | null | undefined): number {
+  if (rateUom === 'Per Sq. Yard') return rate / 9;
+  if (rateUom === 'Per Sq. Meter') return rate / 10.7639104;
+  return rate;
+}
+
+function rangeOverlaps(
+  itemMin: number,
+  itemMax: number,
+  filterMin: number | null,
+  filterMax: number | null
+): boolean {
+  const lo = Math.min(itemMin, itemMax);
+  const hi = Math.max(itemMin, itemMax);
+  if (filterMax !== null && lo > filterMax) return false;
+  if (filterMin !== null && hi < filterMin) return false;
+  return true;
+}
+
+function getPropertySizeEntries(p: PropertyRecord): Array<{ value: number; uom: InventoryAreaUom }> {
+  const entries: Array<{ value: number; uom: InventoryAreaUom }> = [];
+  if (p.configured_size_value && p.configured_size_value > 0) {
+    entries.push({ value: p.configured_size_value, uom: p.configured_size_uom || 'Sq. Ft.' });
+  }
+  if (p.super_built_up_area && p.super_built_up_area > 0) {
+    entries.push({ value: p.super_built_up_area, uom: p.super_built_up_area_uom || 'Sq. Ft.' });
+  }
+  if (p.built_up_area && p.built_up_area > 0) {
+    entries.push({ value: p.built_up_area, uom: p.built_up_area_uom || 'Sq. Ft.' });
+  }
+  if (p.carpet_area && p.carpet_area > 0) {
+    entries.push({ value: p.carpet_area, uom: p.carpet_area_uom || 'Sq. Ft.' });
+  }
+  if (p.plot_area && p.plot_area > 0) {
+    entries.push({ value: p.plot_area, uom: p.plot_area_uom || 'Sq. Yard' });
+  }
+  if (p.construction_area && p.construction_area > 0) {
+    entries.push({ value: p.construction_area, uom: p.construction_area_uom || 'Sq. Ft.' });
+  }
+  return entries;
+}
+
+function getPropertyEffectivePrice(p: PropertyRecord): number | null {
+  if (p.pricing_basis === 'total_price') {
+    return p.total_price && p.total_price > 0 ? p.total_price : null;
+  }
+  if (p.pricing_basis === 'per_area' && p.price_rate && p.price_rate > 0) {
+    const primarySize = getPropertySizeEntries(p)[0];
+    if (!primarySize) return null;
+    const est = rateToPerSqFt(p.price_rate, p.price_rate_uom) * areaToSqFt(primarySize.value, primarySize.uom);
+    return est > 0 ? est : null;
+  }
+  return null;
+}
+
+function projectMatchesBhk(p: ProjectRecord, linkedProps: PropertyRecord[], bhk: string): boolean {
+  if (p.project_type !== 'Residential') return false;
+  const targetLower = bhk.trim().toLowerCase();
+  if (p.apartment_configs.some((c) => c.bhk.trim().toLowerCase() === targetLower)) return true;
+  if (p.residential_pricing.some((rp) => rp.bhk && rp.bhk.trim().toLowerCase() === targetLower)) return true;
+
+  if (p.bhk_range_min || p.bhk_range_max) {
+    if (p.bhk_range_min?.trim().toLowerCase() === targetLower) return true;
+    if (p.bhk_range_max?.trim().toLowerCase() === targetLower) return true;
+    const targetNum = parseBhkNumber(bhk);
+    const minNum = parseBhkNumber(p.bhk_range_min);
+    const maxNum = parseBhkNumber(p.bhk_range_max);
+    if (targetNum !== null && (minNum !== null || maxNum !== null)) {
+      const lo = minNum ?? targetNum;
+      const hi = maxNum ?? targetNum;
+      if (targetNum >= Math.min(lo, hi) && targetNum <= Math.max(lo, hi)) return true;
+    }
+  }
+
+  if (linkedProps.some((pr) => pr.bhk_config && pr.bhk_config.trim().toLowerCase() === targetLower)) {
+    return true;
+  }
+  return false;
+}
+
+function projectMatchesSizeRange(
+  p: ProjectRecord,
+  linkedProps: PropertyRecord[],
+  minSize: number | null,
+  maxSize: number | null,
+  sizeUom: InventoryAreaUom | ''
+): boolean {
+  const fMin = minSize !== null ? (sizeUom ? areaToSqFt(minSize, sizeUom) : minSize) : null;
+  const fMax = maxSize !== null ? (sizeUom ? areaToSqFt(maxSize, sizeUom) : maxSize) : null;
+  const norm = (val: number, uom: InventoryAreaUom | string | null | undefined) =>
+    sizeUom ? areaToSqFt(val, uom) : val;
+
+  const ranges: Array<[number, number]> = [];
+  for (const c of p.apartment_configs) {
+    if (c.size > 0) {
+      const v = norm(c.size, c.uom);
+      ranges.push([v, v]);
+    }
+  }
+  for (const sc of p.showroom_configs) {
+    if (sc.size > 0) {
+      const v = norm(sc.size, sc.uom);
+      ranges.push([v, v]);
+    }
+  }
+  for (const rp of p.residential_pricing) {
+    if (rp.configured_size && rp.configured_size > 0) {
+      const v = norm(rp.configured_size, rp.size_uom || 'Sq. Ft.');
+      ranges.push([v, v]);
+    }
+  }
+  if ((p.min_plot_area && p.min_plot_area > 0) || (p.max_plot_area && p.max_plot_area > 0)) {
+    const lo = p.min_plot_area && p.min_plot_area > 0 ? p.min_plot_area : (p.max_plot_area as number);
+    const hi = p.max_plot_area && p.max_plot_area > 0 ? p.max_plot_area : lo;
+    ranges.push([norm(lo, p.plot_area_uom || 'Sq. Yard'), norm(hi, p.plot_area_uom || 'Sq. Yard')]);
+  }
+  if ((p.min_construction_area && p.min_construction_area > 0) || (p.max_construction_area && p.max_construction_area > 0)) {
+    const lo =
+      p.min_construction_area && p.min_construction_area > 0
+        ? p.min_construction_area
+        : (p.max_construction_area as number);
+    const hi = p.max_construction_area && p.max_construction_area > 0 ? p.max_construction_area : lo;
+    ranges.push([
+      norm(lo, p.construction_area_uom || 'Sq. Ft.'),
+      norm(hi, p.construction_area_uom || 'Sq. Ft.'),
+    ]);
+  }
+  if ((p.commercial_min_size && p.commercial_min_size > 0) || (p.commercial_max_size && p.commercial_max_size > 0)) {
+    const lo =
+      p.commercial_min_size && p.commercial_min_size > 0
+        ? p.commercial_min_size
+        : (p.commercial_max_size as number);
+    const hi = p.commercial_max_size && p.commercial_max_size > 0 ? p.commercial_max_size : lo;
+    ranges.push([
+      norm(lo, p.commercial_size_uom || 'Sq. Ft.'),
+      norm(hi, p.commercial_size_uom || 'Sq. Ft.'),
+    ]);
+  }
+  for (const cp of p.commercial_pricing) {
+    if ((cp.min_size && cp.min_size > 0) || (cp.max_size && cp.max_size > 0)) {
+      const lo = cp.min_size && cp.min_size > 0 ? cp.min_size : (cp.max_size as number);
+      const hi = cp.max_size && cp.max_size > 0 ? cp.max_size : lo;
+      ranges.push([norm(lo, cp.uom || 'Sq. Ft.'), norm(hi, cp.uom || 'Sq. Ft.')]);
+    }
+  }
+  for (const pr of linkedProps) {
+    for (const s of getPropertySizeEntries(pr)) {
+      const v = norm(s.value, s.uom);
+      ranges.push([v, v]);
+    }
+  }
+
+  return ranges.some(([lo, hi]) => rangeOverlaps(lo, hi, fMin, fMax));
+}
+
+function projectMatchesBudgetRange(
+  p: ProjectRecord,
+  linkedProps: PropertyRecord[],
+  minBudget: number | null,
+  maxBudget: number | null
+): boolean {
+  const priceRanges: Array<[number, number]> = [];
+
+  // Collect project area ranges in Sq. Ft. for rate-based multiplication
+  const sqftRanges: Array<[number, number]> = [];
+  for (const c of p.apartment_configs) {
+    if (c.size > 0) {
+      const sq = areaToSqFt(c.size, c.uom);
+      sqftRanges.push([sq, sq]);
+    }
+  }
+  for (const sc of p.showroom_configs) {
+    if (sc.size > 0) {
+      const sq = areaToSqFt(sc.size, sc.uom);
+      sqftRanges.push([sq, sq]);
+    }
+  }
+  if ((p.min_construction_area && p.min_construction_area > 0) || (p.max_construction_area && p.max_construction_area > 0)) {
+    const lo =
+      p.min_construction_area && p.min_construction_area > 0
+        ? p.min_construction_area
+        : (p.max_construction_area as number);
+    const hi = p.max_construction_area && p.max_construction_area > 0 ? p.max_construction_area : lo;
+    sqftRanges.push([
+      areaToSqFt(lo, p.construction_area_uom || 'Sq. Ft.'),
+      areaToSqFt(hi, p.construction_area_uom || 'Sq. Ft.'),
+    ]);
+  }
+  if ((p.min_plot_area && p.min_plot_area > 0) || (p.max_plot_area && p.max_plot_area > 0)) {
+    const lo = p.min_plot_area && p.min_plot_area > 0 ? p.min_plot_area : (p.max_plot_area as number);
+    const hi = p.max_plot_area && p.max_plot_area > 0 ? p.max_plot_area : lo;
+    sqftRanges.push([
+      areaToSqFt(lo, p.plot_area_uom || 'Sq. Yard'),
+      areaToSqFt(hi, p.plot_area_uom || 'Sq. Yard'),
+    ]);
+  }
+
+  for (const rp of p.residential_pricing) {
+    if (rp.pricing_method === 'unit_wise' && rp.total_price && rp.total_price > 0) {
+      priceRanges.push([rp.total_price, rp.total_price]);
+    } else if (rp.pricing_method === 'rate_based') {
+      const rates = [rp.regular_rate, rp.dp_rate, rp.semi_dp_rate].filter(
+        (v): v is number => typeof v === 'number' && v > 0
+      );
+      if (rates.length > 0) {
+        const minRateSqFt = Math.min(...rates.map((r) => rateToPerSqFt(r, rp.rate_uom)));
+        const maxRateSqFt = Math.max(...rates.map((r) => rateToPerSqFt(r, rp.rate_uom)));
+        if (rp.configured_size && rp.configured_size > 0) {
+          const sq = areaToSqFt(rp.configured_size, rp.size_uom || 'Sq. Ft.');
+          priceRanges.push([minRateSqFt * sq, maxRateSqFt * sq]);
+        } else if (sqftRanges.length > 0) {
+          for (const [loSq, hiSq] of sqftRanges) {
+            priceRanges.push([minRateSqFt * loSq, maxRateSqFt * hiSq]);
+          }
+        }
+      }
+    }
+  }
+
+  for (const cp of p.commercial_pricing) {
+    if (cp.rate && cp.rate > 0) {
+      const rateSqFt = rateToPerSqFt(cp.rate, cp.rate_uom);
+      const loRaw = cp.min_size && cp.min_size > 0 ? cp.min_size : p.commercial_min_size;
+      const hiRaw = cp.max_size && cp.max_size > 0 ? cp.max_size : p.commercial_max_size || loRaw;
+      if (loRaw && loRaw > 0) {
+        const loSq = areaToSqFt(loRaw, cp.uom || p.commercial_size_uom || 'Sq. Ft.');
+        const hiSq = areaToSqFt(hiRaw && hiRaw > 0 ? hiRaw : loRaw, cp.uom || p.commercial_size_uom || 'Sq. Ft.');
+        priceRanges.push([rateSqFt * loSq, rateSqFt * hiSq]);
+      }
+    }
+  }
+
+  for (const pr of linkedProps) {
+    const effPrice = getPropertyEffectivePrice(pr);
+    if (effPrice !== null) {
+      priceRanges.push([effPrice, effPrice]);
+    }
+  }
+
+  return priceRanges.some(([lo, hi]) => rangeOverlaps(lo, hi, minBudget, maxBudget));
+}
+
 export async function handleInventoryRequest<T = unknown>(
   path: string,
   params: URLSearchParams,
@@ -1020,8 +1274,11 @@ export async function handleInventoryRequest<T = unknown>(
   if (path === '/api/projects' && method === 'GET') {
     const [projectsAll, propertiesAll] = await Promise.all([fetchActiveProjects(), fetchActiveProperties()]);
     const propertyCounts: Record<string, number> = {};
+    const propsByProject: Record<string, PropertyRecord[]> = {};
     for (const prop of propertiesAll) {
       propertyCounts[prop.project_id] = (propertyCounts[prop.project_id] || 0) + 1;
+      if (!propsByProject[prop.project_id]) propsByProject[prop.project_id] = [];
+      propsByProject[prop.project_id].push(prop);
     }
 
     const search = (params.get('search') || '').trim().toLowerCase();
@@ -1029,12 +1286,26 @@ export async function handleInventoryRequest<T = unknown>(
     const subtype = params.get('property_subtype') || '';
     const status = params.get('project_status') || '';
     const locality = params.get('locality') || '';
+    const bhk = (params.get('bhk') || '').trim();
+    const sizeMin = toFiniteNumberOrNull(params.get('size_min'));
+    const sizeMax = toFiniteNumberOrNull(params.get('size_max'));
+    const sizeUom = asAreaUomOrNull(params.get('size_uom')) || '';
+    const budgetMin = toFiniteNumberOrNull(params.get('budget_min'));
+    const budgetMax = toFiniteNumberOrNull(params.get('budget_max'));
 
     const filtered = projectsAll.filter((p) => {
       if (projectType && p.project_type !== projectType) return false;
       if (subtype && p.property_subtype !== subtype) return false;
       if (status && p.project_status !== status) return false;
       if (locality && p.locality !== locality) return false;
+      const linked = propsByProject[p.id] || [];
+      if (bhk && !projectMatchesBhk(p, linked, bhk)) return false;
+      if ((sizeMin !== null || sizeMax !== null) && !projectMatchesSizeRange(p, linked, sizeMin, sizeMax, sizeUom)) {
+        return false;
+      }
+      if ((budgetMin !== null || budgetMax !== null) && !projectMatchesBudgetRange(p, linked, budgetMin, budgetMax)) {
+        return false;
+      }
       if (search) {
         const hay = `${p.project_code} ${p.project_name} ${p.developer_name} ${p.locality} ${p.rera_number || ''}`.toLowerCase();
         if (!hay.includes(search)) return false;
@@ -1296,6 +1567,16 @@ export async function handleInventoryRequest<T = unknown>(
     const status = params.get('availability_status') || '';
     const ownership = params.get('ownership_type') || '';
     const locality = params.get('locality') || '';
+    const bhk = (params.get('bhk_config') || '').trim();
+    const furnishing = (params.get('furnishing_status') || '').trim();
+    const sizeMin = toFiniteNumberOrNull(params.get('size_min'));
+    const sizeMax = toFiniteNumberOrNull(params.get('size_max'));
+    const sizeUom = asAreaUomOrNull(params.get('size_uom')) || '';
+    const budgetMin = toFiniteNumberOrNull(params.get('budget_min'));
+    const budgetMax = toFiniteNumberOrNull(params.get('budget_max'));
+
+    const fSizeMin = sizeMin !== null ? (sizeUom ? areaToSqFt(sizeMin, sizeUom) : sizeMin) : null;
+    const fSizeMax = sizeMax !== null ? (sizeUom ? areaToSqFt(sizeMax, sizeUom) : sizeMax) : null;
 
     const filtered = propertiesAll.filter((p) => {
       if (projectId && p.project_id !== projectId) return false;
@@ -1305,6 +1586,21 @@ export async function handleInventoryRequest<T = unknown>(
       if (status && p.availability_status !== status) return false;
       if (ownership && p.ownership_type !== ownership) return false;
       if (locality && p.locality !== locality) return false;
+      if (bhk && (!p.bhk_config || p.bhk_config.trim().toLowerCase() !== bhk.toLowerCase())) return false;
+      if (furnishing && p.furnishing_status !== furnishing) return false;
+      if (fSizeMin !== null || fSizeMax !== null) {
+        const sizes = getPropertySizeEntries(p);
+        if (sizes.length === 0) return false;
+        const matchedSize = sizes.some((s) => {
+          const val = sizeUom ? areaToSqFt(s.value, s.uom) : s.value;
+          return rangeOverlaps(val, val, fSizeMin, fSizeMax);
+        });
+        if (!matchedSize) return false;
+      }
+      if (budgetMin !== null || budgetMax !== null) {
+        const price = getPropertyEffectivePrice(p);
+        if (price === null || !rangeOverlaps(price, price, budgetMin, budgetMax)) return false;
+      }
       if (search) {
         const contactStr = p.contacts.map((c) => `${c.contact_name} ${c.mobile_number}`).join(' ');
         const hay = `${p.property_code} ${p.project_code} ${p.project_name} ${p.unit_number} ${p.block || ''} ${p.locality} ${p.bhk_config || ''} ${contactStr}`.toLowerCase();
