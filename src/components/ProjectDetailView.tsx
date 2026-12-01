@@ -1,0 +1,700 @@
+import {
+  ArrowLeft,
+  Building2,
+  Edit3,
+  Image as ImageIcon,
+  Layers,
+  MapPin,
+  Phone,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { apiFetch, formatAmountInWords, formatDateOnly, formatINR } from '../lib/api.ts';
+import type {
+  InventoryImageRecord,
+  MasterItem,
+  ProjectRecord,
+  PropertyRecord,
+  UserProfile,
+} from '../types.ts';
+import { ProjectFormModal } from './ProjectFormModal.tsx';
+import { ProjectMapPicker } from './ProjectMapPicker.tsx';
+
+interface ProjectDetailViewProps {
+  projectId: string;
+  user: UserProfile;
+  masters: MasterItem[];
+  onBack: () => void;
+  onOpenProperty: (propertyId: string) => void;
+  onAddPropertyForProject: (project: ProjectRecord) => void;
+  onMutated: () => void;
+}
+
+export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
+  projectId,
+  user,
+  masters,
+  onBack,
+  onOpenProperty,
+  onAddPropertyForProject,
+  onMutated,
+}) => {
+  const [project, setProject] = useState<ProjectRecord | null>(null);
+  const [images, setImages] = useState<InventoryImageRecord[]>([]);
+  const [properties, setProperties] = useState<PropertyRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [showEdit, setShowEdit] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const loadDetail = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiFetch<{
+        project: ProjectRecord;
+        images: InventoryImageRecord[];
+        properties: PropertyRecord[];
+      }>(`/api/projects/${projectId}`);
+      setProject(res.project);
+      setImages(res.images);
+      setProperties(res.properties);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to load project.');
+    } finally {
+      setLoading(false);
+    }
+  }, [projectId]);
+
+  useEffect(() => {
+    loadDetail();
+  }, [loadDetail]);
+
+  const handleDelete = async () => {
+    if (!project) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await apiFetch(`/api/projects/${project.id}`, { method: 'DELETE' });
+      onMutated();
+      onBack();
+    } catch (err) {
+      setError((err as Error).message || 'Unable to delete project.');
+      setConfirmDelete(false);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-10 text-center text-xs text-[#737373] dark:border-[#1E3349] dark:bg-[#121E2C]">
+        Loading Project Master details...
+      </div>
+    );
+  }
+
+  if (!project) {
+    return (
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#16273A] hover:underline dark:text-[#C99B56]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Projects
+        </button>
+        <div className="rounded-xl border border-red-200 bg-red-50 p-5 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+          {error || 'Project not found.'}
+        </div>
+      </div>
+    );
+  }
+
+  const formatPropertyPrice = (p: PropertyRecord) => {
+    if (p.pricing_basis === 'per_area') {
+      return `${formatINR(p.price_rate)} / ${p.price_rate_uom?.replace(/^Per\s+/i, '') || 'Sq. Ft.'}`;
+    }
+    return formatINR(p.total_price, true);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Top Action Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Back to Projects
+        </button>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onAddPropertyForProject(project)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#C99B56] px-3 py-1.5 text-xs font-semibold text-[#16273A] hover:bg-[#B88B43]"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Property Unit
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowEdit(true)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+          >
+            <Edit3 className="h-3.5 w-3.5" /> Edit Project
+          </button>
+          {user.role === 'super_admin' && !confirmDelete && (
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:border-red-900/50 dark:text-red-400"
+            >
+              <Trash2 className="h-3.5 w-3.5" /> Delete
+            </button>
+          )}
+          {user.role === 'super_admin' && confirmDelete && (
+            <div className="flex items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs dark:border-red-900 dark:bg-red-950/50">
+              <span className="text-red-700 dark:text-red-300 font-medium">Confirm delete?</span>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleDelete}
+                className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-red-700"
+              >
+                {deleting ? 'Deleting...' : 'Yes'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDelete(false)}
+                className="rounded border border-red-200 px-2 py-0.5 text-[11px] font-medium text-red-700 dark:text-red-300"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/40 dark:bg-red-950/30 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      {/* Project Header Card */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded bg-[#16273A] px-2 py-0.5 text-[11px] font-bold font-mono-tabular text-[#C99B56]">
+                {project.project_code}
+              </span>
+              <span className="rounded bg-[#FBF6EE] px-2 py-0.5 text-[11px] font-semibold text-[#16273A] dark:bg-[#2A2318] dark:text-[#C99B56]">
+                {project.project_type} · {project.property_subtype}
+              </span>
+              {project.apartment_category && (
+                <span className="rounded border border-[#E2E8F0] px-2 py-0.5 text-[11px] font-medium text-[#525252] dark:border-[#1E3349] dark:text-[#D4D4D4]">
+                  {project.apartment_category}
+                </span>
+              )}
+              <span
+                className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                  project.project_status === 'Ready to Move'
+                    ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                    : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                }`}
+              >
+                {project.project_status}
+              </span>
+            </div>
+            <h1 className="text-xl font-bold text-[#16273A] dark:text-white">{project.project_name}</h1>
+            <p className="text-xs text-[#525252] dark:text-[#A3A3A3]">
+              By <span className="font-semibold text-[#16273A] dark:text-white">{project.developer_name}</span> ·{' '}
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="h-3 w-3 text-[#C99B56]" /> {project.locality}
+              </span>
+            </p>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-xl border border-[#E2E8F0] px-3 py-2 dark:border-[#1E3349]">
+              <div className="text-[10px] uppercase text-[#737373]">Land Area</div>
+              <div className="mt-0.5 font-semibold text-[#16273A] dark:text-white">
+                {project.project_land_area
+                  ? `${project.project_land_area.toLocaleString('en-IN')} ${project.project_land_area_uom || ''}`
+                  : '—'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E2E8F0] px-3 py-2 dark:border-[#1E3349]">
+              <div className="text-[10px] uppercase text-[#737373]">
+                {project.project_status === 'Ready to Move' ? 'Building Age' : 'Possession'}
+              </div>
+              <div className="mt-0.5 font-semibold text-[#16273A] dark:text-white">
+                {project.project_status === 'Ready to Move'
+                  ? project.building_age || '—'
+                  : formatDateOnly(project.possession_date)}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E2E8F0] px-3 py-2 dark:border-[#1E3349]">
+              <div className="text-[10px] uppercase text-[#737373]">Loading Factor</div>
+              <div className="mt-0.5 font-semibold text-[#16273A] dark:text-white">
+                {project.loading_factor !== null ? `${project.loading_factor}%` : '—'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E2E8F0] px-3 py-2 dark:border-[#1E3349]">
+              <div className="text-[10px] uppercase text-[#737373]">Linked Units</div>
+              <div className="mt-0.5 font-bold font-mono-tabular text-[#C99B56]">{properties.length}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Tower, Block, Floor, Unit & Basement Metrics */}
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+            <div className="text-[10px] uppercase text-[#737373]">Total Towers</div>
+            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+              {project.total_towers !== null && project.total_towers !== undefined ? project.total_towers : '—'}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+            <div className="text-[10px] uppercase text-[#737373]">Total Blocks</div>
+            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+              {project.total_blocks !== null && project.total_blocks !== undefined ? project.total_blocks : '—'}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+            <div className="text-[10px] uppercase text-[#737373]">Total Floors</div>
+            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+              {project.total_floors !== null && project.total_floors !== undefined ? project.total_floors : '—'}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+            <div className="text-[10px] uppercase text-[#737373]">Total Units</div>
+            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+              {project.total_units !== null && project.total_units !== undefined ? project.total_units : '—'}
+            </div>
+          </div>
+          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+            <div className="text-[10px] uppercase text-[#737373]">Basement Floors</div>
+            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+              {project.basement_floors !== null && project.basement_floors !== undefined ? project.basement_floors : '—'}
+            </div>
+          </div>
+        </div>
+
+        {/* RERA & Architects */}
+        <div className="mt-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] flex flex-wrap items-center gap-4 text-xs">
+          <div className="flex items-center gap-1.5">
+            <ShieldCheck className={`h-4 w-4 ${project.rera_registered ? 'text-emerald-600' : 'text-[#737373]'}`} />
+            <span className="text-[#737373]">RERA:</span>
+            <span className="font-semibold text-[#16273A] dark:text-white">
+              {project.rera_registered ? project.rera_number || 'Registered' : 'Not Registered'}
+            </span>
+          </div>
+          {project.architect_names.length > 0 && (
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="text-[#737373]">Architects:</span>
+              {project.architect_names.map((arch, idx) => (
+                <span
+                  key={idx}
+                  className="rounded bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-0.5 text-[11px] font-medium dark:bg-[#0C141E] dark:border-[#1E3349]"
+                >
+                  {arch}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {project.remarks && (
+          <div className="mt-3 rounded-xl bg-[#F8FAFC] p-3 text-xs text-[#525252] dark:bg-[#0C141E] dark:text-[#D4D4D4]">
+            {project.remarks}
+          </div>
+        )}
+      </div>
+
+      {/* Configurations & Size Tables */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-4 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="flex items-center gap-2">
+          <Layers className="h-4 w-4 text-[#C99B56]" />
+          <h2 className="text-sm font-bold text-[#16273A] dark:text-white">
+            Project Configuration & Size Details
+          </h2>
+        </div>
+
+        {project.project_type === 'Residential' && project.property_subtype === 'Apartments' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="border border-[#E2E8F0] rounded-xl overflow-hidden dark:border-[#1E3349]">
+              <div className="bg-[#F8FAFC] px-3.5 py-2 text-xs font-semibold text-[#16273A] dark:bg-[#0C141E] dark:text-white">
+                Apartment Configurations ({project.apartment_configs.length})
+              </div>
+              {project.apartment_configs.length === 0 ? (
+                <div className="p-4 text-xs text-[#737373]">No apartment configurations added.</div>
+              ) : (
+                <table className="min-w-full text-xs">
+                  <thead className="border-b border-[#E2E8F0] text-[11px] text-[#737373] dark:border-[#1E3349]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Block</th>
+                      <th className="px-3 py-2 text-left">BHK</th>
+                      <th className="px-3 py-2 text-right">Exact Size</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                    {project.apartment_configs.map((cfg) => (
+                      <tr key={cfg.id}>
+                        <td className="px-3 py-2 font-medium">{cfg.block}</td>
+                        <td className="px-3 py-2">{cfg.bhk}</td>
+                        <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
+                          {cfg.size.toLocaleString('en-IN')} {cfg.uom}
+                          {cfg.size_type ? ` · ${cfg.size_type}` : ''}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+
+            {project.apartment_category === 'Apartments with Showrooms' && (
+              <div className="border border-[#E2E8F0] rounded-xl overflow-hidden dark:border-[#1E3349]">
+                <div className="bg-[#F8FAFC] px-3.5 py-2 text-xs font-semibold text-[#16273A] dark:bg-[#0C141E] dark:text-white">
+                  Showroom Configurations ({project.showroom_configs.length})
+                </div>
+                {project.showroom_configs.length === 0 ? (
+                  <div className="p-4 text-xs text-[#737373]">No showroom configurations added.</div>
+                ) : (
+                  <table className="min-w-full text-xs">
+                    <thead className="border-b border-[#E2E8F0] text-[11px] text-[#737373] dark:border-[#1E3349]">
+                      <tr>
+                        <th className="px-3 py-2 text-left">Block</th>
+                        <th className="px-3 py-2 text-left">Floor</th>
+                        <th className="px-3 py-2 text-right">Exact Size</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                      {project.showroom_configs.map((cfg) => (
+                        <tr key={cfg.id}>
+                          <td className="px-3 py-2 font-medium">{cfg.block}</td>
+                          <td className="px-3 py-2">{cfg.floor}</td>
+                          <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
+                            {cfg.size.toLocaleString('en-IN')} {cfg.uom}
+                            {cfg.size_type ? ` · ${cfg.size_type}` : ''}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {project.project_type === 'Residential' &&
+          (project.property_subtype === 'Bungalows' || project.property_subtype === 'Weekend Homes') && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+              <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+                <div className="text-[11px] text-[#737373]">Construction Compulsory?</div>
+                <div className="mt-1 font-semibold">{project.construction_compulsory ? 'Yes' : 'No'}</div>
+              </div>
+              <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+                <div className="text-[11px] text-[#737373]">Plot Area Range</div>
+                <div className="mt-1 font-semibold font-mono-tabular">
+                  {project.min_plot_area ?? '—'} – {project.max_plot_area ?? '—'} {project.plot_area_uom || ''}
+                </div>
+              </div>
+              {project.construction_compulsory && (
+                <>
+                  <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+                    <div className="text-[11px] text-[#737373]">Construction Area Range</div>
+                    <div className="mt-1 font-semibold font-mono-tabular">
+                      {project.min_construction_area ?? '—'} – {project.max_construction_area ?? '—'}{' '}
+                      {project.construction_area_uom || ''}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+                    <div className="text-[11px] text-[#737373]">BHK Range</div>
+                    <div className="mt-1 font-semibold">
+                      {[project.bhk_range_min, project.bhk_range_max].filter(Boolean).join(' to ') || '—'}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+        {project.project_type === 'Commercial' && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+              <div className="text-[11px] text-[#737373]">Configured Floor Range</div>
+              <div className="mt-1 font-semibold">
+                {project.commercial_floor_from || '—'} to {project.commercial_floor_to || '—'}
+              </div>
+            </div>
+            <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+              <div className="text-[11px] text-[#737373]">Unit Size Range</div>
+              <div className="mt-1 font-semibold font-mono-tabular">
+                {project.commercial_min_size ?? '—'} – {project.commercial_max_size ?? '—'}{' '}
+                {project.commercial_size_uom || ''}
+                {project.commercial_size_type ? ` (${project.commercial_size_type})` : ''}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Project-Level Pricing Reference */}
+        {(project.residential_pricing.length > 0 || project.commercial_pricing.length > 0) && (
+          <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+            <div className="text-xs font-semibold text-[#16273A] dark:text-white mb-2">
+              Project-Level Pricing Reference (Indicative)
+            </div>
+            {project.project_type === 'Residential' ? (
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">BHK / Size</th>
+                      <th className="px-3 py-2 text-left">Method</th>
+                      <th className="px-3 py-2 text-left">Rates / Price Details</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                    {project.residential_pricing.map((rp) => (
+                      <tr key={rp.id}>
+                        <td className="px-3 py-2 font-medium">
+                          {rp.bhk || (rp.pricing_method === 'rate_based' ? 'All Units (Rate-Based)' : '—')}
+                          {rp.configured_size
+                            ? ` · ${rp.configured_size.toLocaleString('en-IN')} ${rp.size_uom || ''}${
+                                rp.size_type ? ` (${rp.size_type})` : ''
+                              }`
+                            : ''}
+                        </td>
+                        <td className="px-3 py-2">
+                          {rp.pricing_method === 'rate_based' ? 'Per-Area Rate' : rp.unit_price_type || 'Unit Price'}
+                        </td>
+                        <td className="px-3 py-2 font-mono-tabular">
+                          {rp.pricing_method === 'rate_based' ? (
+                            <span>
+                              {rp.regular_rate ? `Regular: ₹${rp.regular_rate.toLocaleString('en-IN')}` : ''}
+                              {rp.dp_rate ? ` · DP: ₹${rp.dp_rate.toLocaleString('en-IN')}` : ''}
+                              {rp.semi_dp_rate ? ` · Semi-DP: ₹${rp.semi_dp_rate.toLocaleString('en-IN')}` : ''}
+                              {rp.rate_uom ? ` (${rp.rate_uom})` : ''}
+                            </span>
+                          ) : (
+                            <span>
+                              {formatINR(rp.total_price)} ({formatAmountInWords(rp.total_price)})
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Floor</th>
+                      <th className="px-3 py-2 text-left">Size Range</th>
+                      <th className="px-3 py-2 text-right">Reference Rate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                    {project.commercial_pricing.map((cp) => (
+                      <tr key={cp.id}>
+                        <td className="px-3 py-2 font-medium">{cp.floor}</td>
+                        <td className="px-3 py-2 font-mono-tabular">
+                          {cp.min_size ?? '—'} – {cp.max_size ?? '—'} {cp.uom}
+                          {cp.size_type ? ` (${cp.size_type})` : ''}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
+                          {cp.rate ? `${formatINR(cp.rate)} ${cp.rate_uom}` : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Contacts & Google Map Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+          <div className="flex items-center gap-2">
+            <Phone className="h-4 w-4 text-[#C99B56]" />
+            <h2 className="text-sm font-bold text-[#16273A] dark:text-white">
+              Developer Sales Contacts ({project.developer_contacts.length})
+            </h2>
+          </div>
+          {project.developer_contacts.length === 0 ? (
+            <p className="text-xs text-[#737373]">No developer sales contacts recorded.</p>
+          ) : (
+            <div className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+              {project.developer_contacts.map((c) => (
+                <div key={c.id} className="py-2.5 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-[#16273A] dark:text-white">{c.contact_person_name}</div>
+                    {c.designation && <div className="text-[11px] text-[#737373]">{c.designation}</div>}
+                    {c.email && <div className="text-[11px] text-[#525252] dark:text-[#A3A3A3]">{c.email}</div>}
+                  </div>
+                  <div className="text-right font-mono-tabular">
+                    <div className="font-semibold text-[#16273A] dark:text-[#C99B56]">{c.mobile_number}</div>
+                    {c.alternate_number && <div className="text-[11px] text-[#737373]">{c.alternate_number}</div>}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+          <div className="flex items-center gap-2">
+            <MapPin className="h-4 w-4 text-[#C99B56]" />
+            <h2 className="text-sm font-bold text-[#16273A] dark:text-white">Google Map Location</h2>
+          </div>
+          <ProjectMapPicker value={project.google_map_location} readonly heightClass="h-60" />
+        </div>
+      </div>
+
+      {/* Project Images (Strictly Project-level only) */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ImageIcon className="h-4 w-4 text-[#C99B56]" />
+            <h2 className="text-sm font-bold text-[#16273A] dark:text-white">
+              Project Images ({images.length})
+            </h2>
+          </div>
+          <span className="rounded bg-[#FBF6EE] px-2 py-0.5 text-[10px] font-semibold text-[#16273A] dark:bg-[#2A2318] dark:text-[#C99B56]">
+            Project-Level Photos Only (Separate from Unit Photos)
+          </span>
+        </div>
+
+        {images.length === 0 ? (
+          <p className="text-xs text-[#737373]">No project images uploaded yet.</p>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+            {images.map((img) => (
+              <div
+                key={img.id}
+                className="rounded-xl border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#0C141E]"
+              >
+                <img src={img.data_url} alt={img.caption || project.project_name} className="h-36 w-full object-cover" />
+                {img.caption && (
+                  <div className="px-2.5 py-1.5 text-[11px] font-medium truncate text-[#525252] dark:text-[#D4D4D4]">
+                    {img.caption}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Linked Property Master Records */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-[#C99B56]" />
+            <h2 className="text-sm font-bold text-[#16273A] dark:text-white">
+              Linked Property Units ({properties.length})
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={() => onAddPropertyForProject(project)}
+            className="inline-flex items-center gap-1 text-xs font-semibold text-[#16273A] hover:underline dark:text-[#C99B56]"
+          >
+            <Plus className="h-3.5 w-3.5" /> Add Unit in {project.project_name}
+          </button>
+        </div>
+
+        {properties.length === 0 ? (
+          <p className="text-xs text-[#737373]">No individual property units recorded under this project yet.</p>
+        ) : (
+          <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+            <table className="min-w-full text-xs">
+              <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                <tr>
+                  <th className="px-3 py-2 text-left">Property ID</th>
+                  <th className="px-3 py-2 text-left">Unit & Location</th>
+                  <th className="px-3 py-2 text-left">Subtype / Config</th>
+                  <th className="px-3 py-2 text-left">Transaction</th>
+                  <th className="px-3 py-2 text-left">Price</th>
+                  <th className="px-3 py-2 text-left">Status</th>
+                  <th className="px-3 py-2 text-left">Ownership</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                {properties.map((pr) => (
+                  <tr
+                    key={pr.id}
+                    onClick={() => onOpenProperty(pr.id)}
+                    className="cursor-pointer hover:bg-[#FBF6EE]/40 dark:hover:bg-[#1A2C40]"
+                  >
+                    <td className="px-3 py-2.5 font-mono-tabular font-semibold text-[#C99B56]">
+                      {pr.property_code}
+                    </td>
+                    <td className="px-3 py-2.5 font-medium text-[#16273A] dark:text-white">
+                      {pr.block ? `Block ${pr.block} · ` : ''}Unit {pr.unit_number}
+                      {pr.floor ? ` · ${pr.floor}` : ''}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      {pr.property_subtype}
+                      {pr.bhk_config ? ` · ${pr.bhk_config}` : ''}
+                      {pr.configured_size_value
+                        ? ` · ${pr.configured_size_value} ${pr.configured_size_uom || ''}${
+                            pr.configured_size_type ? ` (${pr.configured_size_type})` : ''
+                          }`
+                        : ''}
+                    </td>
+                    <td className="px-3 py-2.5 font-semibold">{pr.transaction_type}</td>
+                    <td className="px-3 py-2.5 font-mono-tabular font-semibold">{formatPropertyPrice(pr)}</td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                          pr.availability_status === 'Available'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                            : pr.availability_status === 'On Hold'
+                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                            : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {pr.availability_status}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-[#525252] dark:text-[#A3A3A3]">{pr.ownership_type}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {showEdit && (
+        <ProjectFormModal
+          masters={masters}
+          initialProject={project}
+          initialImages={images}
+          onClose={() => setShowEdit(false)}
+          onSaved={() => {
+            setShowEdit(false);
+            loadDetail();
+            onMutated();
+          }}
+        />
+      )}
+    </div>
+  );
+};

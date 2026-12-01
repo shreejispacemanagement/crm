@@ -68,6 +68,8 @@ export interface CompanySettings {
   company_logo: string | null;
   default_table_columns: string[];
   lead_seq?: number;
+  project_seq?: number;
+  property_seq?: number;
 }
 
 export interface DuplicateMatch {
@@ -314,3 +316,298 @@ export const DEFAULT_TABLE_COLUMNS = [
 ];
 
 export const AREA_UNITS = ['Sq. Ft.', 'Sq. Yards (Vaar)', 'Sq. Mtr.'] as const;
+
+// ==================== PROJECT MASTER & PROPERTY MASTER (INVENTORY PART 1) ====================
+
+export type InventoryAreaUom = 'Sq. Ft.' | 'Sq. Meter' | 'Sq. Yard';
+export type InventorySizeType = 'Carpet' | 'Super Buildup';
+export type InventoryRateUom = 'Per Sq. Ft.' | 'Per Sq. Yard' | 'Per Sq. Meter';
+export type ProjectType = 'Residential' | 'Commercial';
+export type ProjectSubType =
+  | 'Apartments'
+  | 'Bungalows'
+  | 'Weekend Homes'
+  | 'Offices'
+  | 'Showrooms'
+  | 'Corporate Houses';
+export type ApartmentCategory = 'Exclusive Apartments' | 'Apartments with Showrooms';
+export type ProjectStatus = 'Ready to Move' | 'Under Construction' | 'Pre Launch';
+export type BuildingAgeOption =
+  | '0–2 Years'
+  | '2–5 Years'
+  | '5–10 Years'
+  | '10–15 Years'
+  | '15–20 Years'
+  | '20+ Years';
+
+export const INVENTORY_AREA_UOMS: InventoryAreaUom[] = ['Sq. Ft.', 'Sq. Meter', 'Sq. Yard'];
+export const INVENTORY_SIZE_TYPES: InventorySizeType[] = ['Carpet', 'Super Buildup'];
+export const INVENTORY_RATE_UOMS: InventoryRateUom[] = ['Per Sq. Ft.', 'Per Sq. Yard', 'Per Sq. Meter'];
+
+export const PROJECT_SUBTYPES_BY_TYPE: Record<ProjectType, ProjectSubType[]> = {
+  Residential: ['Apartments', 'Bungalows', 'Weekend Homes'],
+  Commercial: ['Offices', 'Showrooms', 'Corporate Houses'],
+};
+
+export const PROJECT_STATUS_OPTIONS: ProjectStatus[] = ['Ready to Move', 'Under Construction', 'Pre Launch'];
+
+export const BUILDING_AGE_OPTIONS: BuildingAgeOption[] = [
+  '0–2 Years',
+  '2–5 Years',
+  '5–10 Years',
+  '10–15 Years',
+  '15–20 Years',
+  '20+ Years',
+];
+
+function ordinalFloorLabel(n: number): string {
+  if (n === 0) return 'Ground Floor';
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th Floor`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st Floor`;
+    case 2:
+      return `${n}nd Floor`;
+    case 3:
+      return `${n}rd Floor`;
+    default:
+      return `${n}th Floor`;
+  }
+}
+
+export const COMMERCIAL_FLOOR_OPTIONS: string[] = Array.from({ length: 46 }, (_, i) => ordinalFloorLabel(i));
+
+export function getFloorRangeList(fromFloor: string | null | undefined, toFloor: string | null | undefined): string[] {
+  const fromIdx = fromFloor ? COMMERCIAL_FLOOR_OPTIONS.indexOf(fromFloor) : -1;
+  const toIdx = toFloor ? COMMERCIAL_FLOOR_OPTIONS.indexOf(toFloor) : -1;
+  if (fromIdx === -1 && toIdx === -1) return [];
+  const start = fromIdx !== -1 ? fromIdx : 0;
+  const end = toIdx !== -1 ? toIdx : start;
+  const lo = Math.min(start, end);
+  const hi = Math.max(start, end);
+  return COMMERCIAL_FLOOR_OPTIONS.slice(lo, hi + 1);
+}
+
+export interface ProjectMapLocation {
+  lat: number;
+  lng: number;
+  formatted_address?: string;
+  place_id?: string;
+}
+
+export interface ProjectDeveloperContact {
+  id: string;
+  contact_person_name: string;
+  designation: string;
+  mobile_number: string;
+  alternate_number: string | null;
+  email: string | null;
+}
+
+export interface ProjectApartmentConfigRow {
+  id: string;
+  block: string;
+  bhk: string;
+  size: number;
+  size_type?: InventorySizeType | null;
+  uom: InventoryAreaUom;
+}
+
+export interface ProjectShowroomConfigRow {
+  id: string;
+  block: string;
+  floor: string;
+  size: number;
+  size_type?: InventorySizeType | null;
+  uom: InventoryAreaUom;
+}
+
+export interface ProjectResidentialPricingRow {
+  id: string;
+  config_id: string | null;
+  bhk: string;
+  configured_size: number | null;
+  size_type?: InventorySizeType | null;
+  size_uom: InventoryAreaUom | null;
+  pricing_method: 'rate_based' | 'unit_wise';
+  regular_rate: number | null;
+  dp_rate: number | null;
+  semi_dp_rate: number | null;
+  rate_uom: 'Per Sq. Ft.' | 'Per Sq. Yard' | null;
+  unit_price_type: 'Basic Price' | 'Box Price' | null;
+  total_price: number | null;
+}
+
+export interface ProjectCommercialPricingRow {
+  id: string;
+  floor: string;
+  min_size: number | null;
+  max_size: number | null;
+  size_type?: InventorySizeType | null;
+  uom: InventoryAreaUom;
+  rate: number | null;
+  rate_uom: InventoryRateUom;
+}
+
+export interface InventoryImageRecord {
+  id: string;
+  parent_id: string;
+  data_url: string;
+  caption: string | null;
+  sort_order: number;
+  uploaded_by: string;
+  created_at: string;
+}
+
+export interface ProjectRecord {
+  id: string;
+  project_code: string;
+  project_name: string;
+  developer_name: string;
+  project_land_area: number | null;
+  project_land_area_uom: InventoryAreaUom | null;
+  project_type: ProjectType;
+  property_subtype: ProjectSubType;
+  apartment_category: ApartmentCategory | null;
+  project_status: ProjectStatus;
+  possession_date: string | null;
+  building_age: BuildingAgeOption | null;
+  rera_registered: boolean;
+  rera_number: string | null;
+  loading_factor: number | null;
+  total_towers: number | null;
+  total_blocks: number | null;
+  total_floors: number | null;
+  total_units: number | null;
+  basement_floors: number | null;
+  architect_names: string[];
+  locality: string;
+  google_map_location: ProjectMapLocation | null;
+  developer_contacts: ProjectDeveloperContact[];
+  apartment_configs: ProjectApartmentConfigRow[];
+  showroom_configs: ProjectShowroomConfigRow[];
+  construction_compulsory: boolean | null;
+  min_plot_area: number | null;
+  max_plot_area: number | null;
+  plot_area_uom: InventoryAreaUom | null;
+  min_construction_area: number | null;
+  max_construction_area: number | null;
+  construction_area_uom: InventoryAreaUom | null;
+  bhk_range_min: string | null;
+  bhk_range_max: string | null;
+  commercial_floor_from: string | null;
+  commercial_floor_to: string | null;
+  commercial_min_size: number | null;
+  commercial_max_size: number | null;
+  commercial_size_type: InventorySizeType | null;
+  commercial_size_uom: InventoryAreaUom | null;
+  residential_pricing: ProjectResidentialPricingRow[];
+  commercial_pricing: ProjectCommercialPricingRow[];
+  image_count: number;
+  cover_image_url: string | null;
+  remarks: string | null;
+  created_by: string;
+  created_by_name?: string;
+  is_deleted: number;
+  deleted_at: string | null;
+  deleted_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PropertyTransactionType = 'Sale' | 'Rent';
+export type PropertyAvailabilityStatus = 'Available' | 'On Hold' | 'Sold' | 'Rented';
+export type PropertyOwnershipType = 'Owner' | 'Broker' | 'Developer' | 'Estate Manager';
+export type PropertyPricingBasis = 'per_area' | 'total_price';
+export type PropertyFurnishingStatus = 'Unfurnished' | 'Semi-Furnished' | 'Fully Furnished';
+
+export const PROPERTY_AVAILABILITY_STATUSES: PropertyAvailabilityStatus[] = [
+  'Available',
+  'On Hold',
+  'Sold',
+  'Rented',
+];
+
+export const PROPERTY_OWNERSHIP_TYPES: PropertyOwnershipType[] = [
+  'Owner',
+  'Broker',
+  'Developer',
+  'Estate Manager',
+];
+
+export const PROPERTY_FURNISHING_OPTIONS: PropertyFurnishingStatus[] = [
+  'Unfurnished',
+  'Semi-Furnished',
+  'Fully Furnished',
+];
+
+export interface PropertyContact {
+  id: string;
+  contact_name: string;
+  mobile_number: string;
+  alternate_number: string | null;
+  email: string | null;
+  remarks: string | null;
+}
+
+export interface PropertyRecord {
+  id: string;
+  property_code: string;
+  project_id: string;
+  project_code: string;
+  project_name: string;
+  project_type: ProjectType;
+  property_subtype: ProjectSubType;
+  locality: string;
+  transaction_type: PropertyTransactionType;
+  availability_status: PropertyAvailabilityStatus;
+  ownership_type: PropertyOwnershipType;
+  block: string | null;
+  floor: string | null;
+  unit_number: string;
+  bhk_config: string | null;
+  configured_size_id: string | null;
+  configured_size_label: string | null;
+  configured_size_value: number | null;
+  configured_size_type: InventorySizeType | null;
+  configured_size_uom: InventoryAreaUom | null;
+  pricing_basis: PropertyPricingBasis;
+  price_rate: number | null;
+  price_rate_uom: InventoryRateUom | null;
+  total_price: number | null;
+  carpet_area: number | null;
+  carpet_area_uom: InventoryAreaUom | null;
+  built_up_area: number | null;
+  built_up_area_uom: InventoryAreaUom | null;
+  super_built_up_area: number | null;
+  super_built_up_area_uom: InventoryAreaUom | null;
+  plot_area: number | null;
+  plot_area_uom: InventoryAreaUom | null;
+  construction_area: number | null;
+  construction_area_uom: InventoryAreaUom | null;
+  furnishing_status: PropertyFurnishingStatus | null;
+  parking_available: 'Yes' | 'No' | null;
+  covered_parking_count: number | null;
+  open_parking_count: number | null;
+  parking_remarks: string | null;
+  director_cabins: number | null;
+  small_cabins: number | null;
+  workstations: number | null;
+  conference_rooms: number | null;
+  washrooms: number | null;
+  pantries: number | null;
+  reception_areas: number | null;
+  contacts: PropertyContact[];
+  description: string | null;
+  image_count: number;
+  cover_image_url: string | null;
+  created_by: string;
+  created_by_name?: string;
+  is_deleted: number;
+  deleted_at: string | null;
+  deleted_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+

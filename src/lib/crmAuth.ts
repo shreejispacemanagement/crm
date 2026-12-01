@@ -67,6 +67,8 @@ export function mapSettingsDoc(data: Record<string, unknown> | undefined): Compa
         'created_at',
       ],
       lead_seq: 0,
+      project_seq: 0,
+      property_seq: 0,
     };
   }
   const rawLogo = data.company_logo ? String(data.company_logo) : './assets/aistudio/image_b871e6e7.png';
@@ -76,6 +78,8 @@ export function mapSettingsDoc(data: Record<string, unknown> | undefined): Compa
     company_logo: rawLogo.startsWith('/assets/') ? `.${rawLogo}` : rawLogo,
     default_table_columns: Array.isArray(data.default_table_columns) ? (data.default_table_columns as string[]) : [],
     lead_seq: Number(data.lead_seq || 0),
+    project_seq: Number(data.project_seq || 0),
+    property_seq: Number(data.property_seq || 0),
   };
 }
 

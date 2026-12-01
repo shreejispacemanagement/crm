@@ -1,0 +1,2204 @@
+import {
+  Building2,
+  Image as ImageIcon,
+  MapPin,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  apiFetch,
+  formatAmountInWords,
+  getMobileValidationError,
+  handleMobileFieldChange,
+} from '../lib/api.ts';
+import { compressImageFile } from '../lib/imageUtils.ts';
+import {
+  BUILDING_AGE_OPTIONS,
+  COMMERCIAL_FLOOR_OPTIONS,
+  INVENTORY_AREA_UOMS,
+  INVENTORY_RATE_UOMS,
+  INVENTORY_SIZE_TYPES,
+  PROJECT_STATUS_OPTIONS,
+  PROJECT_SUBTYPES_BY_TYPE,
+  getFloorRangeList,
+  type ApartmentCategory,
+  type BuildingAgeOption,
+  type InventoryAreaUom,
+  type InventoryImageRecord,
+  type InventoryRateUom,
+  type InventorySizeType,
+  type MasterItem,
+  type ProjectApartmentConfigRow,
+  type ProjectCommercialPricingRow,
+  type ProjectDeveloperContact,
+  type ProjectMapLocation,
+  type ProjectRecord,
+  type ProjectResidentialPricingRow,
+  type ProjectShowroomConfigRow,
+  type ProjectStatus,
+  type ProjectSubType,
+  type ProjectType,
+} from '../types.ts';
+import { ProjectMapPicker } from './ProjectMapPicker.tsx';
+
+interface LocalImageDraft {
+  id: string;
+  isExisting: boolean;
+  data_url: string;
+  caption: string;
+}
+
+interface ProjectFormModalProps {
+  masters: MasterItem[];
+  initialProject?: ProjectRecord | null;
+  initialImages?: InventoryImageRecord[];
+  onClose: () => void;
+  onSaved: (project: ProjectRecord) => void;
+}
+
+let draftRowSeq = 0;
+const nextDraftId = (prefix: string) => {
+  draftRowSeq += 1;
+  return `${prefix}_${Date.now()}_${draftRowSeq}`;
+};
+
+const inputCls =
+  'w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white';
+const labelCls = 'block text-[11px] font-semibold text-[#525252] dark:text-[#A3A3A3] mb-1';
+
+export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
+  masters,
+  initialProject = null,
+  initialImages = [],
+  onClose,
+  onSaved,
+}) => {
+  const isEdit = Boolean(initialProject);
+
+  const localityOptions = useMemo(
+    () =>
+      masters
+        .filter((m) => m.category === 'locality' && m.is_active === 1)
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name, 'en', { sensitivity: 'base' })),
+    [masters]
+  );
+  const bhkOptions = useMemo(
+    () => masters.filter((m) => m.category === 'bhk_config' && m.is_active === 1),
+    [masters]
+  );
+
+  // 3.1 Basic Project Information
+  const [projectName, setProjectName] = useState(initialProject?.project_name || '');
+  const [developerName, setDeveloperName] = useState(initialProject?.developer_name || '');
+  const [landArea, setLandArea] = useState(
+    initialProject?.project_land_area !== null && initialProject?.project_land_area !== undefined
+      ? String(initialProject.project_land_area)
+      : ''
+  );
+  const [landAreaUom, setLandAreaUom] = useState<InventoryAreaUom>(
+    initialProject?.project_land_area_uom || 'Sq. Yard'
+  );
+  const [projectType, setProjectType] = useState<ProjectType>(initialProject?.project_type || 'Residential');
+  const [propertySubtype, setPropertySubtype] = useState<ProjectSubType>(
+    initialProject?.property_subtype || 'Apartments'
+  );
+  const [apartmentCategory, setApartmentCategory] = useState<ApartmentCategory>(
+    initialProject?.apartment_category || 'Exclusive Apartments'
+  );
+  const [projectStatus, setProjectStatus] = useState<ProjectStatus>(
+    initialProject?.project_status || 'Under Construction'
+  );
+  const [possessionDate, setPossessionDate] = useState(initialProject?.possession_date || '');
+  const [buildingAge, setBuildingAge] = useState<BuildingAgeOption | ''>(initialProject?.building_age || '');
+  const [reraRegistered, setReraRegistered] = useState<boolean>(initialProject?.rera_registered ?? false);
+  const [reraNumber, setReraNumber] = useState(initialProject?.rera_number || '');
+  const [loadingFactor, setLoadingFactor] = useState(
+    initialProject?.loading_factor !== null && initialProject?.loading_factor !== undefined
+      ? String(initialProject.loading_factor)
+      : ''
+  );
+  const [totalTowers, setTotalTowers] = useState(
+    initialProject?.total_towers !== null && initialProject?.total_towers !== undefined
+      ? String(initialProject.total_towers)
+      : ''
+  );
+  const [totalBlocks, setTotalBlocks] = useState(
+    initialProject?.total_blocks !== null && initialProject?.total_blocks !== undefined
+      ? String(initialProject.total_blocks)
+      : ''
+  );
+  const [totalFloors, setTotalFloors] = useState(
+    initialProject?.total_floors !== null && initialProject?.total_floors !== undefined
+      ? String(initialProject.total_floors)
+      : ''
+  );
+  const [totalUnits, setTotalUnits] = useState(
+    initialProject?.total_units !== null && initialProject?.total_units !== undefined
+      ? String(initialProject.total_units)
+      : ''
+  );
+  const [basementFloors, setBasementFloors] = useState(
+    initialProject?.basement_floors !== null && initialProject?.basement_floors !== undefined
+      ? String(initialProject.basement_floors)
+      : ''
+  );
+  const [architectNames, setArchitectNames] = useState<string[]>(
+    initialProject?.architect_names && initialProject.architect_names.length > 0
+      ? initialProject.architect_names
+      : ['']
+  );
+  const [locality, setLocality] = useState(initialProject?.locality || '');
+  const [localityFilter, setLocalityFilter] = useState('');
+  const [showLocalitySuggestions, setShowLocalitySuggestions] = useState(false);
+  const [mapLocation, setMapLocation] = useState<ProjectMapLocation | null>(
+    initialProject?.google_map_location || null
+  );
+  const [remarks, setRemarks] = useState(initialProject?.remarks || '');
+
+  // 3.5 Developer Sales Contact Details
+  const [developerContacts, setDeveloperContacts] = useState<ProjectDeveloperContact[]>(
+    initialProject?.developer_contacts || []
+  );
+
+  // 4.1 Residential Apartments Configs
+  const [apartmentConfigs, setApartmentConfigs] = useState<ProjectApartmentConfigRow[]>(
+    initialProject?.apartment_configs || []
+  );
+  const [showroomConfigs, setShowroomConfigs] = useState<ProjectShowroomConfigRow[]>(
+    initialProject?.showroom_configs || []
+  );
+
+  // 4.2 Bungalows & Weekend Homes
+  const [constructionCompulsory, setConstructionCompulsory] = useState<boolean>(
+    initialProject?.construction_compulsory ?? true
+  );
+  const [minPlotArea, setMinPlotArea] = useState(
+    initialProject?.min_plot_area != null ? String(initialProject.min_plot_area) : ''
+  );
+  const [maxPlotArea, setMaxPlotArea] = useState(
+    initialProject?.max_plot_area != null ? String(initialProject.max_plot_area) : ''
+  );
+  const [plotAreaUom, setPlotAreaUom] = useState<InventoryAreaUom>(
+    initialProject?.plot_area_uom || 'Sq. Yard'
+  );
+  const [minConstructionArea, setMinConstructionArea] = useState(
+    initialProject?.min_construction_area != null ? String(initialProject.min_construction_area) : ''
+  );
+  const [maxConstructionArea, setMaxConstructionArea] = useState(
+    initialProject?.max_construction_area != null ? String(initialProject.max_construction_area) : ''
+  );
+  const [constructionAreaUom, setConstructionAreaUom] = useState<InventoryAreaUom>(
+    initialProject?.construction_area_uom || 'Sq. Ft.'
+  );
+  const [bhkRangeMin, setBhkRangeMin] = useState(initialProject?.bhk_range_min || '');
+  const [bhkRangeMax, setBhkRangeMax] = useState(initialProject?.bhk_range_max || '');
+
+  // 4.3 Commercial Projects
+  const [commercialFloorFrom, setCommercialFloorFrom] = useState(
+    initialProject?.commercial_floor_from || 'Ground Floor'
+  );
+  const [commercialFloorTo, setCommercialFloorTo] = useState(
+    initialProject?.commercial_floor_to || '10th Floor'
+  );
+  const [commercialMinSize, setCommercialMinSize] = useState(
+    initialProject?.commercial_min_size != null ? String(initialProject.commercial_min_size) : ''
+  );
+  const [commercialMaxSize, setCommercialMaxSize] = useState(
+    initialProject?.commercial_max_size != null ? String(initialProject.commercial_max_size) : ''
+  );
+  const [commercialSizeType, setCommercialSizeType] = useState<InventorySizeType>(
+    initialProject?.commercial_size_type || 'Carpet'
+  );
+  const [commercialSizeUom, setCommercialSizeUom] = useState<InventoryAreaUom>(
+    initialProject?.commercial_size_uom || 'Sq. Ft.'
+  );
+
+  // 5. Project-Level Pricing Reference
+  const [residentialPricing, setResidentialPricing] = useState<ProjectResidentialPricingRow[]>(
+    initialProject?.residential_pricing || []
+  );
+  const [commercialPricing, setCommercialPricing] = useState<ProjectCommercialPricingRow[]>(
+    initialProject?.commercial_pricing || []
+  );
+
+  // Project Images (kept separate from Property photos)
+  const [images, setImages] = useState<LocalImageDraft[]>(() =>
+    initialImages.map((img) => ({
+      id: img.id,
+      isExisting: true,
+      data_url: img.data_url,
+      caption: img.caption || '',
+    }))
+  );
+  const [removedImageIds, setRemovedImageIds] = useState<string[]>([]);
+  const [uploadingImages, setUploadingImages] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const subtypeChoices = PROJECT_SUBTYPES_BY_TYPE[projectType];
+
+  const handleProjectTypeChange = (nextType: ProjectType) => {
+    setProjectType(nextType);
+    const validSubtypes = PROJECT_SUBTYPES_BY_TYPE[nextType];
+    if (!validSubtypes.includes(propertySubtype)) {
+      setPropertySubtype(validSubtypes[0]);
+    }
+  };
+
+  const localitySuggestions = useMemo(() => {
+    const q = localityFilter.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return localityOptions.filter((l) => l.name.toLowerCase().includes(q));
+  }, [localityOptions, localityFilter]);
+
+  const filteredLocalities = useMemo(() => {
+    const q = localityFilter.trim().toLowerCase();
+    const list =
+      q.length >= 2
+        ? localityOptions.filter((l) => l.name.toLowerCase().includes(q))
+        : localityOptions;
+    if (locality && !list.some((l) => l.name === locality)) {
+      return [{ id: 'current_loc', name: locality } as MasterItem, ...list];
+    }
+    return list;
+  }, [localityOptions, localityFilter, locality]);
+
+  const commercialFloorRange = useMemo(
+    () => getFloorRangeList(commercialFloorFrom, commercialFloorTo),
+    [commercialFloorFrom, commercialFloorTo]
+  );
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+    setError(null);
+    setUploadingImages(true);
+    try {
+      const added: LocalImageDraft[] = [];
+      for (const file of files) {
+        if (images.length + added.length >= 25) {
+          throw new Error('Maximum 25 project images can be attached per project.');
+        }
+        const dataUrl = await compressImageFile(file);
+        added.push({
+          id: nextDraftId('pimg'),
+          isExisting: false,
+          data_url: dataUrl,
+          caption: file.name.replace(/\.[^.]+$/, '').slice(0, 80),
+        });
+      }
+      setImages((prev) => [...prev, ...added]);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to process image.');
+    } finally {
+      setUploadingImages(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveImage = (img: LocalImageDraft) => {
+    setImages((prev) => prev.filter((item) => item.id !== img.id));
+    if (img.isExisting) {
+      setRemovedImageIds((prev) => [...prev, img.id]);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    if (!projectName.trim()) return setError('Project Name is mandatory.');
+    if (!developerName.trim()) return setError('Developer Name is mandatory.');
+    if (!locality.trim()) return setError('Project Location (Locality) is mandatory.');
+    if (projectStatus !== 'Ready to Move' && !possessionDate) {
+      return setError(`Possession Date is mandatory when Project Status is ${projectStatus}.`);
+    }
+    if (reraRegistered && !reraNumber.trim()) {
+      return setError('RERA Number is mandatory when RERA Registered is Yes.');
+    }
+
+    for (const c of developerContacts) {
+      if (!c.contact_person_name.trim() && !c.mobile_number.trim()) continue;
+      if (!c.contact_person_name.trim()) {
+        return setError('Contact Person Name is mandatory for each Developer Sales Contact.');
+      }
+      const mErr = getMobileValidationError(c.mobile_number, { required: true, label: `Mobile (${c.contact_person_name})` });
+      if (mErr) return setError(mErr);
+      if (c.alternate_number) {
+        const altErr = getMobileValidationError(c.alternate_number, {
+          required: false,
+          label: `Alternate mobile (${c.contact_person_name})`,
+        });
+        if (altErr) return setError(altErr);
+      }
+    }
+
+    setSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        project_name: projectName.trim(),
+        developer_name: developerName.trim(),
+        project_land_area: landArea ? Number(landArea) : null,
+        project_land_area_uom: landArea ? landAreaUom : null,
+        project_type: projectType,
+        property_subtype: propertySubtype,
+        apartment_category:
+          projectType === 'Residential' && propertySubtype === 'Apartments' ? apartmentCategory : null,
+        project_status: projectStatus,
+        possession_date: projectStatus !== 'Ready to Move' ? possessionDate : null,
+        building_age: projectStatus === 'Ready to Move' && buildingAge ? buildingAge : null,
+        rera_registered: reraRegistered,
+        rera_number: reraRegistered ? reraNumber.trim() : null,
+        loading_factor: loadingFactor ? Number(loadingFactor) : null,
+        total_towers: totalTowers !== '' ? Number(totalTowers) : null,
+        total_blocks: totalBlocks !== '' ? Number(totalBlocks) : null,
+        total_floors: totalFloors !== '' ? Number(totalFloors) : null,
+        total_units: totalUnits !== '' ? Number(totalUnits) : null,
+        basement_floors: basementFloors !== '' ? Number(basementFloors) : null,
+        architect_names: architectNames.map((a) => a.trim()).filter(Boolean),
+        locality,
+        google_map_location: mapLocation,
+        developer_contacts: developerContacts.filter((c) => c.contact_person_name.trim() || c.mobile_number.trim()),
+        apartment_configs:
+          projectType === 'Residential' && propertySubtype === 'Apartments' ? apartmentConfigs : [],
+        showroom_configs:
+          projectType === 'Residential' &&
+          propertySubtype === 'Apartments' &&
+          apartmentCategory === 'Apartments with Showrooms'
+            ? showroomConfigs
+            : [],
+        construction_compulsory:
+          projectType === 'Residential' &&
+          (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes')
+            ? constructionCompulsory
+            : null,
+        min_plot_area: minPlotArea ? Number(minPlotArea) : null,
+        max_plot_area: maxPlotArea ? Number(maxPlotArea) : null,
+        plot_area_uom: minPlotArea || maxPlotArea ? plotAreaUom : null,
+        min_construction_area: constructionCompulsory && minConstructionArea ? Number(minConstructionArea) : null,
+        max_construction_area: constructionCompulsory && maxConstructionArea ? Number(maxConstructionArea) : null,
+        construction_area_uom:
+          constructionCompulsory && (minConstructionArea || maxConstructionArea) ? constructionAreaUom : null,
+        bhk_range_min: constructionCompulsory && bhkRangeMin ? bhkRangeMin : null,
+        bhk_range_max: constructionCompulsory && bhkRangeMax ? bhkRangeMax : null,
+        commercial_floor_from: projectType === 'Commercial' ? commercialFloorFrom : null,
+        commercial_floor_to: projectType === 'Commercial' ? commercialFloorTo : null,
+        commercial_min_size: projectType === 'Commercial' && commercialMinSize ? Number(commercialMinSize) : null,
+        commercial_max_size: projectType === 'Commercial' && commercialMaxSize ? Number(commercialMaxSize) : null,
+        commercial_size_type:
+          projectType === 'Commercial' && (commercialMinSize || commercialMaxSize) ? commercialSizeType : null,
+        commercial_size_uom:
+          projectType === 'Commercial' && (commercialMinSize || commercialMaxSize) ? commercialSizeUom : null,
+        residential_pricing: projectType === 'Residential' ? residentialPricing : [],
+        commercial_pricing: projectType === 'Commercial' ? commercialPricing : [],
+        remarks: remarks.trim() || null,
+      };
+
+      if (isEdit && initialProject) {
+        payload.removed_image_ids = removedImageIds;
+        payload.new_images = images
+          .filter((img) => !img.isExisting)
+          .map((img) => ({ data_url: img.data_url, caption: img.caption || null }));
+        const res = await apiFetch<{ project: ProjectRecord }>(`/api/projects/${initialProject.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        onSaved(res.project);
+      } else {
+        payload.images = images.map((img) => ({ data_url: img.data_url, caption: img.caption || null }));
+        const res = await apiFetch<{ project: ProjectRecord }>('/api/projects', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        onSaved(res.project);
+      }
+    } catch (err) {
+      setError((err as Error).message || 'Unable to save project.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 overflow-y-auto">
+      <div className="relative w-full max-w-5xl max-h-[92vh] flex flex-col rounded-2xl border border-[#E2E8F0] bg-white shadow-2xl dark:border-[#1E3349] dark:bg-[#121E2C]">
+        {/* Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[#E2E8F0] dark:border-[#1E3349] shrink-0">
+          <div className="flex items-center gap-2.5">
+            <div className="h-9 w-9 rounded-lg bg-[#16273A] text-[#C99B56] flex items-center justify-center dark:bg-[#C99B56] dark:text-[#16273A]">
+              <Building2 className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-[#16273A] dark:text-white">
+                {isEdit ? `Edit Project · ${initialProject?.project_code}` : 'Create New Project Master'}
+              </h2>
+              <p className="text-[11px] text-[#737373]">
+                Standardized project catalogue reused by all individual unit records in Property Master.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-[#737373] hover:bg-[#F8FAFC] hover:text-[#16273A] dark:hover:bg-[#1A2C40] dark:hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-6">
+          {error && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+              {error}
+            </div>
+          )}
+
+          {/* SECTION 1: BASIC PROJECT INFORMATION */}
+          <section className="space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
+              1. Basic Project Information
+            </h3>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              <div>
+                <label className={labelCls}>Project Name *</label>
+                <input
+                  type="text"
+                  value={projectName}
+                  onChange={(e) => setProjectName(e.target.value)}
+                  placeholder="e.g. Sun Sky Park"
+                  required
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Developer Name *</label>
+                <input
+                  type="text"
+                  value={developerName}
+                  onChange={(e) => setDeveloperName(e.target.value)}
+                  placeholder="e.g. Sun Builders"
+                  required
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Project Land Area + UOM</label>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={landArea}
+                    onChange={(e) => setLandArea(e.target.value)}
+                    placeholder="Area"
+                    className={`${inputCls} flex-1 min-w-0`}
+                  />
+                  <select
+                    value={landAreaUom}
+                    onChange={(e) => setLandAreaUom(e.target.value as InventoryAreaUom)}
+                    className="w-24 shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-2 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                  >
+                    {INVENTORY_AREA_UOMS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className={labelCls}>Project Type *</label>
+                <select
+                  value={projectType}
+                  onChange={(e) => handleProjectTypeChange(e.target.value as ProjectType)}
+                  className={inputCls}
+                >
+                  <option value="Residential">Residential</option>
+                  <option value="Commercial">Commercial</option>
+                </select>
+              </div>
+
+              <div>
+                <label className={labelCls}>Property Sub Type *</label>
+                <select
+                  value={propertySubtype}
+                  onChange={(e) => setPropertySubtype(e.target.value as ProjectSubType)}
+                  className={inputCls}
+                >
+                  {subtypeChoices.map((sub) => (
+                    <option key={sub} value={sub}>
+                      {sub}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {projectType === 'Residential' && propertySubtype === 'Apartments' && (
+                <div>
+                  <label className={labelCls}>Apartment Category *</label>
+                  <select
+                    value={apartmentCategory}
+                    onChange={(e) => setApartmentCategory(e.target.value as ApartmentCategory)}
+                    className={inputCls}
+                  >
+                    <option value="Exclusive Apartments">Exclusive Apartments</option>
+                    <option value="Apartments with Showrooms">Apartments with Showrooms</option>
+                  </select>
+                </div>
+              )}
+
+              <div>
+                <label className={labelCls}>Project Status *</label>
+                <select
+                  value={projectStatus}
+                  onChange={(e) => setProjectStatus(e.target.value as ProjectStatus)}
+                  className={inputCls}
+                >
+                  {PROJECT_STATUS_OPTIONS.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {projectStatus === 'Ready to Move' ? (
+                <div>
+                  <label className={labelCls}>Building Age</label>
+                  <select
+                    value={buildingAge}
+                    onChange={(e) => setBuildingAge(e.target.value as BuildingAgeOption | '')}
+                    className={inputCls}
+                  >
+                    <option value="">Select Building Age</option>
+                    {BUILDING_AGE_OPTIONS.map((age) => (
+                      <option key={age} value={age}>
+                        {age}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className={labelCls}>Possession Date *</label>
+                  <input
+                    type="date"
+                    value={possessionDate}
+                    onChange={(e) => setPossessionDate(e.target.value)}
+                    required
+                    className={inputCls}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className={labelCls}>RERA Registered? *</label>
+                <div className="flex gap-2">
+                  {(['Yes', 'No'] as const).map((opt) => {
+                    const active = (opt === 'Yes') === reraRegistered;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setReraRegistered(opt === 'Yes')}
+                        className={`flex-1 rounded-lg border py-2 text-xs font-semibold transition-colors ${
+                          active
+                            ? 'border-[#16273A] bg-[#16273A] text-white dark:border-[#C99B56] dark:bg-[#C99B56] dark:text-[#16273A]'
+                            : 'border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {reraRegistered && (
+                <div>
+                  <label className={labelCls}>RERA Number *</label>
+                  <input
+                    type="text"
+                    value={reraNumber}
+                    onChange={(e) => setReraNumber(e.target.value)}
+                    placeholder="e.g. PR/GJ/AHMEDABAD/..."
+                    required
+                    className={inputCls}
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className={labelCls}>Loading Factor (%)</label>
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.1"
+                  value={loadingFactor}
+                  onChange={(e) => setLoadingFactor(e.target.value)}
+                  placeholder="e.g. 38"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Project Location (CRM Locality Master) *</label>
+                <div className="relative mb-1.5">
+                  <input
+                    type="text"
+                    value={localityFilter}
+                    onFocus={() => setShowLocalitySuggestions(true)}
+                    onBlur={() => {
+                      setTimeout(() => setShowLocalitySuggestions(false), 150);
+                    }}
+                    onChange={(e) => {
+                      setLocalityFilter(e.target.value);
+                      setShowLocalitySuggestions(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setShowLocalitySuggestions(false);
+                      }
+                    }}
+                    placeholder="Find localities (type 2+ characters)..."
+                    autoComplete="off"
+                    className={inputCls}
+                  />
+                  {showLocalitySuggestions && localityFilter.trim().length >= 2 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-30 max-h-48 overflow-y-auto rounded-lg border border-[#C99B56]/60 bg-white shadow-lg dark:border-[#C99B56]/40 dark:bg-[#0C141E]">
+                      {localitySuggestions.length === 0 ? (
+                        <div className="px-3 py-2 text-[11px] text-[#737373]">
+                          No matching locality found in CRM master.
+                        </div>
+                      ) : (
+                        localitySuggestions.map((loc) => (
+                          <button
+                            key={loc.id}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setLocality(loc.name);
+                              setLocalityFilter('');
+                              setShowLocalitySuggestions(false);
+                            }}
+                            className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs transition-colors hover:bg-[#FBF6EE] dark:hover:bg-[#1A2C40] ${
+                              locality === loc.name
+                                ? 'bg-[#FBF6EE] font-semibold text-[#16273A] dark:bg-[#1A2C40] dark:text-[#C99B56]'
+                                : 'text-[#16273A] dark:text-white'
+                            }`}
+                          >
+                            <span>{loc.name}</span>
+                            {locality === loc.name && (
+                              <span className="text-[10px] font-semibold text-[#C99B56]">Selected</span>
+                            )}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+                <select
+                  value={locality}
+                  onChange={(e) => setLocality(e.target.value)}
+                  required
+                  className={inputCls}
+                >
+                  <option value="">Select locality from CRM master (A–Z)...</option>
+                  {filteredLocalities.map((loc) => (
+                    <option key={loc.id} value={loc.name}>
+                      {loc.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className={labelCls}>Total Towers</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={totalTowers}
+                  onChange={(e) => setTotalTowers(e.target.value)}
+                  placeholder="e.g. 4"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Total Blocks</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={totalBlocks}
+                  onChange={(e) => setTotalBlocks(e.target.value)}
+                  placeholder="e.g. 6"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Total Floors</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={totalFloors}
+                  onChange={(e) => setTotalFloors(e.target.value)}
+                  placeholder="e.g. 14"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Total Units</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={totalUnits}
+                  onChange={(e) => setTotalUnits(e.target.value)}
+                  placeholder="e.g. 168"
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className={labelCls}>Basement Floors</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={basementFloors}
+                  onChange={(e) => setBasementFloors(e.target.value)}
+                  placeholder="e.g. 2"
+                  className={inputCls}
+                />
+              </div>
+            </div>
+
+            {/* Architect Names */}
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className={labelCls}>Architect Name(s)</label>
+                <button
+                  type="button"
+                  onClick={() => setArchitectNames((prev) => [...prev, ''])}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#16273A] hover:underline dark:text-[#C99B56]"
+                >
+                  <Plus className="h-3 w-3" /> Add Architect
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                {architectNames.map((arch, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={arch}
+                      onChange={(e) =>
+                        setArchitectNames((prev) => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                      }
+                      placeholder={`Architect ${idx + 1}`}
+                      className={inputCls}
+                    />
+                    {architectNames.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setArchitectNames((prev) => prev.filter((_, i) => i !== idx))}
+                        className="rounded-lg border border-[#E2E8F0] p-2 text-red-500 hover:bg-red-50 dark:border-[#1E3349]"
+                        aria-label="Remove architect"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className={labelCls}>Project Highlights / Notes</label>
+              <textarea
+                rows={2}
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                placeholder="Amenities, approach road, total towers, scheme highlights..."
+                className={inputCls}
+              />
+            </div>
+          </section>
+
+          {/* SECTION 2: GOOGLE MAP LOCATION */}
+          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+            <div className="flex items-center gap-2">
+              <MapPin className="h-4 w-4 text-[#C99B56]" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
+                2. Google Map Location
+              </h3>
+            </div>
+            <ProjectMapPicker value={mapLocation} onChange={setMapLocation} />
+          </section>
+
+          {/* SECTION 3: DEVELOPER SALES CONTACT DETAILS */}
+          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
+                3. Developer Sales Contact Details
+              </h3>
+              <button
+                type="button"
+                onClick={() =>
+                  setDeveloperContacts((prev) => [
+                    ...prev,
+                    {
+                      id: nextDraftId('dc'),
+                      contact_person_name: '',
+                      designation: '',
+                      mobile_number: '',
+                      alternate_number: '',
+                      email: '',
+                    },
+                  ])
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+              >
+                <Plus className="h-3.5 w-3.5" /> Add Contact
+              </button>
+            </div>
+
+            {developerContacts.length === 0 ? (
+              <p className="text-xs text-[#737373]">No developer sales contacts added yet.</p>
+            ) : (
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Contact Person Name *</th>
+                      <th className="px-3 py-2 text-left">Designation</th>
+                      <th className="px-3 py-2 text-left">Mobile Number *</th>
+                      <th className="px-3 py-2 text-left">Alternate Number</th>
+                      <th className="px-3 py-2 text-left">Email</th>
+                      <th className="px-2 py-2" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                    {developerContacts.map((c, idx) => (
+                      <tr key={c.id}>
+                        <td className="p-2">
+                          <input
+                            type="text"
+                            value={c.contact_person_name}
+                            onChange={(e) =>
+                              setDeveloperContacts((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, contact_person_name: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="Name"
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="text"
+                            value={c.designation}
+                            onChange={(e) =>
+                              setDeveloperContacts((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, designation: e.target.value } : row))
+                              )
+                            }
+                            placeholder="Sales Manager"
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="tel"
+                            value={c.mobile_number}
+                            onChange={(e) => {
+                              const clean = handleMobileFieldChange(e.target.value, c.mobile_number);
+                              setDeveloperContacts((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, mobile_number: clean } : row))
+                              );
+                            }}
+                            placeholder="10-digit mobile"
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="tel"
+                            value={c.alternate_number || ''}
+                            onChange={(e) => {
+                              const clean = handleMobileFieldChange(e.target.value, c.alternate_number || '');
+                              setDeveloperContacts((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, alternate_number: clean || null } : row))
+                              );
+                            }}
+                            placeholder="Optional"
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="email"
+                            value={c.email || ''}
+                            onChange={(e) =>
+                              setDeveloperContacts((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, email: e.target.value || null } : row
+                                )
+                              )
+                            }
+                            placeholder="Optional email"
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDeveloperContacts((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* SECTION 4: PROJECT CONFIGURATION & SIZE TABLES */}
+          <section className="space-y-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
+              4. Project Configuration & Size Setup
+            </h3>
+
+            {projectType === 'Residential' && propertySubtype === 'Apartments' && (
+              <div className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <div>
+                      <div className="text-xs font-semibold text-[#16273A] dark:text-white">
+                        Apartment Configurations (Exact Unit Size per Row)
+                      </div>
+                      <div className="text-[11px] text-[#737373]">
+                        Each row records one exact Block, BHK, and exact size — no min-to-max range.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setApartmentConfigs((prev) => [
+                          ...prev,
+                          {
+                            id: nextDraftId('apt'),
+                            block: 'A',
+                            bhk: bhkOptions[0]?.name || '3 BHK',
+                            size: 0,
+                            size_type: 'Carpet',
+                            uom: 'Sq. Ft.',
+                          },
+                        ])
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add Row
+                    </button>
+                  </div>
+
+                  {apartmentConfigs.length === 0 ? (
+                    <p className="text-xs text-[#737373]">No apartment configuration rows added yet.</p>
+                  ) : (
+                    <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                      <table className="min-w-full text-xs">
+                        <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                          <tr>
+                            <th className="px-3 py-2 text-left">Block *</th>
+                            <th className="px-3 py-2 text-left">BHK *</th>
+                            <th className="px-3 py-2 text-left">Exact Size *</th>
+                            <th className="px-3 py-2 text-left">Carpet / Super Buildup *</th>
+                            <th className="px-3 py-2 text-left">UOM *</th>
+                            <th className="px-2 py-2" />
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                          {apartmentConfigs.map((row, idx) => (
+                            <tr key={row.id}>
+                              <td className="p-2">
+                                <input
+                                  type="text"
+                                  value={row.block}
+                                  onChange={(e) =>
+                                    setApartmentConfigs((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, block: e.target.value } : r))
+                                    )
+                                  }
+                                  placeholder="A"
+                                  className={inputCls}
+                                />
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={row.bhk}
+                                  onChange={(e) =>
+                                    setApartmentConfigs((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, bhk: e.target.value } : r))
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {bhkOptions.map((b) => (
+                                    <option key={b.id} value={b.name}>
+                                      {b.name}
+                                    </option>
+                                  ))}
+                                  {!bhkOptions.some((b) => b.name === row.bhk) && row.bhk && (
+                                    <option value={row.bhk}>{row.bhk}</option>
+                                  )}
+                                </select>
+                              </td>
+                              <td className="p-2">
+                                <input
+                                  type="number"
+                                  min="1"
+                                  step="any"
+                                  value={row.size || ''}
+                                  onChange={(e) =>
+                                    setApartmentConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, size: Number(e.target.value) || 0 } : r
+                                      )
+                                    )
+                                  }
+                                  placeholder="1850"
+                                  className={inputCls}
+                                />
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={row.size_type || 'Carpet'}
+                                  onChange={(e) =>
+                                    setApartmentConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? { ...r, size_type: e.target.value as InventorySizeType }
+                                          : r
+                                      )
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {INVENTORY_SIZE_TYPES.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={row.uom}
+                                  onChange={(e) =>
+                                    setApartmentConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, uom: e.target.value as InventoryAreaUom } : r
+                                      )
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {INVENTORY_AREA_UOMS.map((u) => (
+                                    <option key={u} value={u}>
+                                      {u}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="p-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setApartmentConfigs((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {apartmentCategory === 'Apartments with Showrooms' && (
+                  <div className="pt-3 border-t border-dashed border-[#E2E8F0] dark:border-[#1E3349]">
+                    <div className="flex items-center justify-between mb-2">
+                      <div>
+                        <div className="text-xs font-semibold text-[#16273A] dark:text-white">
+                          Showroom Configurations (Separate Table)
+                        </div>
+                        <div className="text-[11px] text-[#737373]">
+                          Commercial showroom units attached to this Apartments with Showrooms project.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShowroomConfigs((prev) => [
+                            ...prev,
+                            {
+                              id: nextDraftId('shr'),
+                              block: 'A',
+                              floor: 'Ground Floor',
+                              size: 0,
+                              size_type: 'Carpet',
+                              uom: 'Sq. Ft.',
+                            },
+                          ])
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Add Showroom Row
+                      </button>
+                    </div>
+
+                    {showroomConfigs.length === 0 ? (
+                      <p className="text-xs text-[#737373]">No showroom configuration rows added yet.</p>
+                    ) : (
+                      <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                        <table className="min-w-full text-xs">
+                          <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                            <tr>
+                              <th className="px-3 py-2 text-left">Block *</th>
+                              <th className="px-3 py-2 text-left">Floor *</th>
+                              <th className="px-3 py-2 text-left">Exact Size *</th>
+                              <th className="px-3 py-2 text-left">Carpet / Super Buildup *</th>
+                              <th className="px-3 py-2 text-left">UOM *</th>
+                              <th className="px-2 py-2" />
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                            {showroomConfigs.map((row, idx) => (
+                              <tr key={row.id}>
+                                <td className="p-2">
+                                  <input
+                                    type="text"
+                                    value={row.block}
+                                    onChange={(e) =>
+                                      setShowroomConfigs((prev) =>
+                                        prev.map((r, i) => (i === idx ? { ...r, block: e.target.value } : r))
+                                      )
+                                    }
+                                    placeholder="A"
+                                    className={inputCls}
+                                  />
+                                </td>
+                                <td className="p-2">
+                                  <select
+                                    value={row.floor}
+                                    onChange={(e) =>
+                                      setShowroomConfigs((prev) =>
+                                        prev.map((r, i) => (i === idx ? { ...r, floor: e.target.value } : r))
+                                      )
+                                    }
+                                    className={inputCls}
+                                  >
+                                    {COMMERCIAL_FLOOR_OPTIONS.slice(0, 6).map((fl) => (
+                                      <option key={fl} value={fl}>
+                                        {fl}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="p-2">
+                                  <input
+                                    type="number"
+                                    min="1"
+                                    step="any"
+                                    value={row.size || ''}
+                                    onChange={(e) =>
+                                      setShowroomConfigs((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx ? { ...r, size: Number(e.target.value) || 0 } : r
+                                        )
+                                      )
+                                    }
+                                    placeholder="1200"
+                                    className={inputCls}
+                                  />
+                                </td>
+                                <td className="p-2">
+                                  <select
+                                    value={row.size_type || 'Carpet'}
+                                    onChange={(e) =>
+                                      setShowroomConfigs((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx
+                                            ? { ...r, size_type: e.target.value as InventorySizeType }
+                                            : r
+                                        )
+                                      )
+                                    }
+                                    className={inputCls}
+                                  >
+                                    {INVENTORY_SIZE_TYPES.map((st) => (
+                                      <option key={st} value={st}>
+                                        {st}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="p-2">
+                                  <select
+                                    value={row.uom}
+                                    onChange={(e) =>
+                                      setShowroomConfigs((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx ? { ...r, uom: e.target.value as InventoryAreaUom } : r
+                                        )
+                                      )
+                                    }
+                                    className={inputCls}
+                                  >
+                                    {INVENTORY_AREA_UOMS.map((u) => (
+                                      <option key={u} value={u}>
+                                        {u}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="p-2 text-right">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setShowroomConfigs((prev) => prev.filter((_, i) => i !== idx))
+                                    }
+                                    className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {projectType === 'Residential' &&
+              (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes') && (
+                <div className="space-y-4">
+                  <div>
+                    <label className={labelCls}>Is Construction Compulsory?</label>
+                    <div className="flex gap-2 max-w-xs">
+                      {(['Yes', 'No'] as const).map((opt) => {
+                        const active = (opt === 'Yes') === constructionCompulsory;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => setConstructionCompulsory(opt === 'Yes')}
+                            className={`flex-1 rounded-lg border py-2 text-xs font-semibold ${
+                              active
+                                ? 'border-[#16273A] bg-[#16273A] text-white dark:border-[#C99B56] dark:bg-[#C99B56] dark:text-[#16273A]'
+                                : 'border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
+                            }`}
+                          >
+                            {opt}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className={labelCls}>Minimum Plot Area</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={minPlotArea}
+                        onChange={(e) => setMinPlotArea(e.target.value)}
+                        placeholder="e.g. 300"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Maximum Plot Area</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        value={maxPlotArea}
+                        onChange={(e) => setMaxPlotArea(e.target.value)}
+                        placeholder="e.g. 850"
+                        className={inputCls}
+                      />
+                    </div>
+                    <div>
+                      <label className={labelCls}>Plot Area UOM</label>
+                      <select
+                        value={plotAreaUom}
+                        onChange={(e) => setPlotAreaUom(e.target.value as InventoryAreaUom)}
+                        className={inputCls}
+                      >
+                        {INVENTORY_AREA_UOMS.map((u) => (
+                          <option key={u} value={u}>
+                            {u}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {constructionCompulsory && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                      <div>
+                        <label className={labelCls}>Min Construction Area</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={minConstructionArea}
+                          onChange={(e) => setMinConstructionArea(e.target.value)}
+                          placeholder="e.g. 2200"
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Max Construction Area</label>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={maxConstructionArea}
+                          onChange={(e) => setMaxConstructionArea(e.target.value)}
+                          placeholder="e.g. 5400"
+                          className={inputCls}
+                        />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Construction Area UOM</label>
+                        <select
+                          value={constructionAreaUom}
+                          onChange={(e) => setConstructionAreaUom(e.target.value as InventoryAreaUom)}
+                          className={inputCls}
+                        >
+                          {INVENTORY_AREA_UOMS.map((u) => (
+                            <option key={u} value={u}>
+                              {u}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className={labelCls}>BHK Range (Min)</label>
+                        <select
+                          value={bhkRangeMin}
+                          onChange={(e) => setBhkRangeMin(e.target.value)}
+                          className={inputCls}
+                        >
+                          <option value="">Any</option>
+                          {bhkOptions.map((b) => (
+                            <option key={b.id} value={b.name}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className={labelCls}>BHK Range (Max)</label>
+                        <select
+                          value={bhkRangeMax}
+                          onChange={(e) => setBhkRangeMax(e.target.value)}
+                          className={inputCls}
+                        >
+                          <option value="">Any</option>
+                          {bhkOptions.map((b) => (
+                            <option key={b.id} value={b.name}>
+                              {b.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+            {projectType === 'Commercial' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+                <div>
+                  <label className={labelCls}>Floor Range From</label>
+                  <select
+                    value={commercialFloorFrom}
+                    onChange={(e) => setCommercialFloorFrom(e.target.value)}
+                    className={inputCls}
+                  >
+                    {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
+                      <option key={fl} value={fl}>
+                        {fl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelCls}>Floor Range To</label>
+                  <select
+                    value={commercialFloorTo}
+                    onChange={(e) => setCommercialFloorTo(e.target.value)}
+                    className={inputCls}
+                  >
+                    {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
+                      <option key={fl} value={fl}>
+                        {fl}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelCls}>Minimum Size</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={commercialMinSize}
+                    onChange={(e) => setCommercialMinSize(e.target.value)}
+                    placeholder="e.g. 500"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Maximum Size</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={commercialMaxSize}
+                    onChange={(e) => setCommercialMaxSize(e.target.value)}
+                    placeholder="e.g. 12000"
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Carpet / Super Buildup</label>
+                  <select
+                    value={commercialSizeType}
+                    onChange={(e) => setCommercialSizeType(e.target.value as InventorySizeType)}
+                    className={inputCls}
+                  >
+                    {INVENTORY_SIZE_TYPES.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={labelCls}>Size UOM</label>
+                  <select
+                    value={commercialSizeUom}
+                    onChange={(e) => setCommercialSizeUom(e.target.value as InventoryAreaUom)}
+                    className={inputCls}
+                  >
+                    {INVENTORY_AREA_UOMS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* SECTION 5: PROJECT-LEVEL PRICING REFERENCE */}
+          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
+                  5. Project-Level Pricing Reference (Optional)
+                </h3>
+                <p className="text-[11px] text-[#737373]">
+                  Reference structure only — every unit created in Property Master retains its own property-level price.
+                </p>
+              </div>
+              {projectType === 'Residential' ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setResidentialPricing((prev) => [
+                      ...prev,
+                      {
+                        id: nextDraftId('rp'),
+                        config_id: null,
+                        bhk: '',
+                        configured_size: null,
+                        size_type: null,
+                        size_uom: null,
+                        pricing_method: 'rate_based',
+                        regular_rate: null,
+                        dp_rate: null,
+                        semi_dp_rate: null,
+                        rate_uom: 'Per Sq. Ft.',
+                        unit_price_type: 'Basic Price',
+                        total_price: null,
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Residential Pricing Row
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCommercialPricing((prev) => [
+                      ...prev,
+                      {
+                        id: nextDraftId('cp'),
+                        floor: commercialFloorRange[0] || 'Ground Floor',
+                        min_size: commercialMinSize ? Number(commercialMinSize) : null,
+                        max_size: commercialMaxSize ? Number(commercialMaxSize) : null,
+                        size_type: commercialSizeType,
+                        uom: commercialSizeUom,
+                        rate: null,
+                        rate_uom: 'Per Sq. Ft.',
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Floor Pricing Row
+                </button>
+              )}
+            </div>
+
+            {projectType === 'Residential' ? (
+              residentialPricing.length === 0 ? (
+                <p className="text-xs text-[#737373]">No residential pricing reference rows added.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {residentialPricing.map((row, idx) => (
+                    <div
+                      key={row.id}
+                      className="rounded-xl border border-[#E2E8F0] p-3 space-y-3 bg-[#F8FAFC]/60 dark:border-[#1E3349] dark:bg-[#0C141E]/60"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setResidentialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        pricing_method: 'rate_based',
+                                        config_id: null,
+                                        bhk: '',
+                                        configured_size: null,
+                                        size_type: null,
+                                        size_uom: null,
+                                      }
+                                    : r
+                                )
+                              )
+                            }
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                              row.pricing_method === 'rate_based'
+                                ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                                : 'border border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
+                            }`}
+                          >
+                            Rate-Based (Regular / DP / Semi-DP)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setResidentialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? {
+                                        ...r,
+                                        pricing_method: 'unit_wise',
+                                        config_id: r.config_id || apartmentConfigs[0]?.id || null,
+                                        bhk: r.bhk || apartmentConfigs[0]?.bhk || bhkOptions[0]?.name || '3 BHK',
+                                        configured_size: r.configured_size ?? apartmentConfigs[0]?.size ?? null,
+                                        size_type: r.size_type || apartmentConfigs[0]?.size_type || 'Carpet',
+                                        size_uom: r.size_uom || apartmentConfigs[0]?.uom || 'Sq. Ft.',
+                                        unit_price_type: r.unit_price_type || 'Basic Price',
+                                      }
+                                    : r
+                                )
+                              )
+                            }
+                            className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                              row.pricing_method === 'unit_wise'
+                                ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                                : 'border border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
+                            }`}
+                          >
+                            Unit-Wise Total (Basic / Box Price)
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setResidentialPricing((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                          className="p-1 text-red-500 hover:bg-red-50 rounded"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+
+                      {row.pricing_method === 'rate_based' ? (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div>
+                            <label className={labelCls}>Rate UOM</label>
+                            <select
+                              value={row.rate_uom || 'Per Sq. Ft.'}
+                              onChange={(e) =>
+                                setResidentialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? {
+                                          ...r,
+                                          rate_uom: e.target.value as 'Per Sq. Ft.' | 'Per Sq. Yard',
+                                        }
+                                      : r
+                                  )
+                                )
+                              }
+                              className={inputCls}
+                            >
+                              <option value="Per Sq. Ft.">Per Sq. Ft.</option>
+                              <option value="Per Sq. Yard">Per Sq. Yard</option>
+                            </select>
+                          </div>
+                          <div>
+                            <label className={labelCls}>Regular Rate (₹)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.regular_rate ?? ''}
+                              onChange={(e) =>
+                                setResidentialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, regular_rate: e.target.value ? Number(e.target.value) : null }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="e.g. 6500"
+                              className={inputCls}
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>DP Rate (₹)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.dp_rate ?? ''}
+                              onChange={(e) =>
+                                setResidentialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, dp_rate: e.target.value ? Number(e.target.value) : null }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="e.g. 6100"
+                              className={inputCls}
+                            />
+                          </div>
+                          <div>
+                            <label className={labelCls}>Semi-DP Rate (₹)</label>
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.semi_dp_rate ?? ''}
+                              onChange={(e) =>
+                                setResidentialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, semi_dp_rate: e.target.value ? Number(e.target.value) : null }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="e.g. 6300"
+                              className={inputCls}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                            {apartmentConfigs.length > 0 && (
+                              <div>
+                                <label className={labelCls}>Configured Size Row</label>
+                                <select
+                                  value={row.config_id || ''}
+                                  onChange={(e) => {
+                                    const cfg = apartmentConfigs.find((c) => c.id === e.target.value);
+                                    setResidentialPricing((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? {
+                                              ...r,
+                                              config_id: cfg ? cfg.id : null,
+                                              bhk: cfg ? cfg.bhk : r.bhk,
+                                              configured_size: cfg ? cfg.size : r.configured_size,
+                                              size_type: cfg ? cfg.size_type || 'Carpet' : r.size_type,
+                                              size_uom: cfg ? cfg.uom : r.size_uom,
+                                            }
+                                          : r
+                                      )
+                                    );
+                                  }}
+                                  className={inputCls}
+                                >
+                                  <option value="">Custom / Manual</option>
+                                  {apartmentConfigs.map((cfg) => (
+                                    <option key={cfg.id} value={cfg.id}>
+                                      Block {cfg.block} · {cfg.bhk} · {cfg.size} {cfg.uom}
+                                      {cfg.size_type ? ` (${cfg.size_type})` : ''}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            )}
+
+                            <div>
+                              <label className={labelCls}>BHK</label>
+                              <select
+                                value={row.bhk}
+                                onChange={(e) =>
+                                  setResidentialPricing((prev) =>
+                                    prev.map((r, i) => (i === idx ? { ...r, bhk: e.target.value } : r))
+                                  )
+                                }
+                                className={inputCls}
+                              >
+                                {bhkOptions.map((b) => (
+                                  <option key={b.id} value={b.name}>
+                                    {b.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div>
+                              <label className={labelCls}>Exact Configured Size</label>
+                              <div className="flex gap-1.5">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.configured_size ?? ''}
+                                  onChange={(e) =>
+                                    setResidentialPricing((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? {
+                                              ...r,
+                                              configured_size: e.target.value ? Number(e.target.value) : null,
+                                            }
+                                          : r
+                                      )
+                                    )
+                                  }
+                                  placeholder="1850"
+                                  className={`${inputCls} flex-1 min-w-0`}
+                                />
+                                <select
+                                  value={row.size_type || 'Carpet'}
+                                  onChange={(e) =>
+                                    setResidentialPricing((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? { ...r, size_type: e.target.value as InventorySizeType }
+                                          : r
+                                      )
+                                    )
+                                  }
+                                  className="w-28 shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-2 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                                >
+                                  {INVENTORY_SIZE_TYPES.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                                <select
+                                  value={row.size_uom || 'Sq. Ft.'}
+                                  onChange={(e) =>
+                                    setResidentialPricing((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? { ...r, size_uom: e.target.value as InventoryAreaUom }
+                                          : r
+                                      )
+                                    )
+                                  }
+                                  className="w-24 shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-2 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                                >
+                                  {INVENTORY_AREA_UOMS.map((u) => (
+                                    <option key={u} value={u}>
+                                      {u}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className={labelCls}>Unit Price Type</label>
+                              <select
+                                value={row.unit_price_type || 'Basic Price'}
+                                onChange={(e) =>
+                                  setResidentialPricing((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? {
+                                            ...r,
+                                            unit_price_type: e.target.value as 'Basic Price' | 'Box Price',
+                                          }
+                                        : r
+                                    )
+                                  )
+                                }
+                                className={inputCls}
+                              >
+                                <option value="Basic Price">Basic Price</option>
+                                <option value="Box Price">Box Price</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className={labelCls}>
+                            Total Unit Price (₹) — {row.unit_price_type || 'Basic Price'}
+                          </label>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.total_price ?? ''}
+                              onChange={(e) =>
+                                setResidentialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, total_price: e.target.value ? Number(e.target.value) : null }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="e.g. 12500000"
+                              className={`${inputCls} max-w-xs`}
+                            />
+                            {row.total_price ? (
+                              <span className="text-[11px] font-semibold text-[#C99B56]">
+                                ₹{formatAmountInWords(row.total_price)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                        </>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )
+            ) : commercialPricing.length === 0 ? (
+              <p className="text-xs text-[#737373]">No floor-wise commercial pricing rows added.</p>
+            ) : (
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Floor *</th>
+                      <th className="px-3 py-2 text-left">Min Size</th>
+                      <th className="px-3 py-2 text-left">Max Size</th>
+                      <th className="px-3 py-2 text-left">Carpet / Super Buildup</th>
+                      <th className="px-3 py-2 text-left">Size UOM</th>
+                      <th className="px-3 py-2 text-left">Rate (₹)</th>
+                      <th className="px-3 py-2 text-left">Rate UOM</th>
+                      <th className="px-2 py-2" />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                    {commercialPricing.map((row, idx) => (
+                      <tr key={row.id}>
+                        <td className="p-2">
+                          <select
+                            value={row.floor}
+                            onChange={(e) =>
+                              setCommercialPricing((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, floor: e.target.value } : r))
+                              )
+                            }
+                            className={inputCls}
+                          >
+                            {(commercialFloorRange.length > 0 ? commercialFloorRange : COMMERCIAL_FLOOR_OPTIONS).map(
+                              (fl) => (
+                                <option key={fl} value={fl}>
+                                  {fl}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={row.min_size ?? ''}
+                            onChange={(e) =>
+                              setCommercialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, min_size: e.target.value ? Number(e.target.value) : null } : r
+                                )
+                              )
+                            }
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={row.max_size ?? ''}
+                            onChange={(e) =>
+                              setCommercialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, max_size: e.target.value ? Number(e.target.value) : null } : r
+                                )
+                              )
+                            }
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <select
+                            value={row.size_type || 'Carpet'}
+                            onChange={(e) =>
+                              setCommercialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? { ...r, size_type: e.target.value as InventorySizeType }
+                                    : r
+                                )
+                              )
+                            }
+                            className={inputCls}
+                          >
+                            {INVENTORY_SIZE_TYPES.map((st) => (
+                              <option key={st} value={st}>
+                                {st}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="p-2">
+                          <select
+                            value={row.uom}
+                            onChange={(e) =>
+                              setCommercialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, uom: e.target.value as InventoryAreaUom } : r
+                                )
+                              )
+                            }
+                            className={inputCls}
+                          >
+                            {INVENTORY_AREA_UOMS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="p-2">
+                          <input
+                            type="number"
+                            min="0"
+                            step="any"
+                            value={row.rate ?? ''}
+                            onChange={(e) =>
+                              setCommercialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, rate: e.target.value ? Number(e.target.value) : null } : r
+                                )
+                              )
+                            }
+                            placeholder="e.g. 9500"
+                            className={inputCls}
+                          />
+                        </td>
+                        <td className="p-2">
+                          <select
+                            value={row.rate_uom}
+                            onChange={(e) =>
+                              setCommercialPricing((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, rate_uom: e.target.value as InventoryRateUom } : r
+                                )
+                              )
+                            }
+                            className={inputCls}
+                          >
+                            {INVENTORY_RATE_UOMS.map((u) => (
+                              <option key={u} value={u}>
+                                {u}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="p-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCommercialPricing((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* SECTION 6: PROJECT IMAGES (SEPARATE FROM UNIT PHOTOS) */}
+          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
+                  6. Project Images (Project-Level Only)
+                </h3>
+                <p className="text-[11px] text-[#737373]">
+                  Elevation, brochure renders, club house & site photos. Stored separately from unit-specific Property photos.
+                </p>
+              </div>
+              <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-[#C99B56]">
+                <Upload className="h-3.5 w-3.5" />
+                {uploadingImages ? 'Processing...' : 'Upload Project Images'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  disabled={uploadingImages}
+                  onChange={handleImageUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {images.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-xs text-[#737373] dark:border-[#1E3349]">
+                <ImageIcon className="h-5 w-5 mx-auto mb-1 opacity-60" />
+                No project images uploaded yet.
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {images.map((img) => (
+                  <div
+                    key={img.id}
+                    className="rounded-xl border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#0C141E]"
+                  >
+                    <div className="relative h-28 bg-black/5">
+                      <img src={img.data_url} alt={img.caption || 'Project'} className="h-full w-full object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveImage(img)}
+                        className="absolute top-1.5 right-1.5 rounded-full bg-black/70 p-1 text-white hover:bg-red-600"
+                        title="Remove image"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <div className="p-2">
+                      <input
+                        type="text"
+                        value={img.caption}
+                        disabled={img.isExisting}
+                        onChange={(e) =>
+                          setImages((prev) =>
+                            prev.map((row) => (row.id === img.id ? { ...row, caption: e.target.value } : row))
+                          )
+                        }
+                        placeholder="Caption (e.g. Elevation)"
+                        className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] dark:border-[#1E3349] dark:bg-[#121E2C]"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Footer Submit Row */}
+          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#525252] hover:bg-[#F8FAFC] dark:border-[#1E3349] dark:text-[#D4D4D4] dark:hover:bg-[#1A2C40]"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={saving || uploadingImages}
+              className="rounded-lg bg-[#16273A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#20364F] disabled:opacity-60 dark:bg-[#C99B56] dark:text-[#16273A]"
+            >
+              {saving ? 'Saving Project...' : isEdit ? 'Save Project Changes' : 'Save Project Master'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

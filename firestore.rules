@@ -86,12 +86,14 @@ service cloud.firestore {
 
     function isValidWorkspaceSettings(data) {
       return data.keys().hasAll(['company_name', 'short_name', 'default_table_columns', 'lead_seq', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['company_name', 'short_name', 'company_logo', 'default_table_columns', 'lead_seq', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['company_name', 'short_name', 'company_logo', 'default_table_columns', 'lead_seq', 'project_seq', 'property_seq', 'createdAt', 'updatedAt'])
         && data.company_name is string && data.company_name.size() >= 1 && data.company_name.size() <= 120
         && data.short_name is string && data.short_name.size() >= 1 && data.short_name.size() <= 40
         && isOptionalString(data, 'company_logo', 400000)
         && isStringList(data, 'default_table_columns', 1, 20)
         && data.lead_seq is number && data.lead_seq >= 0
+        && isOptionalNumber(data, 'project_seq')
+        && isOptionalNumber(data, 'property_seq')
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -464,6 +466,188 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isMapList(data, key, minLen, maxLen) {
+      return data[key] is list
+        && data[key].size() >= minLen
+        && data[key].size() <= maxLen
+        && (data[key].size() == 0 || data[key][0] is map);
+    }
+
+    function isValidProjectKeys(data) {
+      return data.keys().hasAll([
+          'id', 'project_code', 'project_name', 'developer_name', 'project_type', 'property_subtype',
+          'project_status', 'rera_registered', 'architect_names', 'locality', 'developer_contacts',
+          'apartment_configs', 'showroom_configs', 'residential_pricing', 'commercial_pricing',
+          'image_count', 'created_by', 'is_deleted', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'project_code', 'project_name', 'developer_name', 'project_land_area', 'project_land_area_uom',
+          'project_type', 'property_subtype', 'apartment_category', 'project_status', 'possession_date',
+          'building_age', 'rera_registered', 'rera_number', 'loading_factor',
+          'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
+          'architect_names', 'locality',
+          'google_map_location', 'developer_contacts', 'apartment_configs', 'showroom_configs',
+          'construction_compulsory', 'min_plot_area', 'max_plot_area', 'plot_area_uom',
+          'min_construction_area', 'max_construction_area', 'construction_area_uom',
+          'bhk_range_min', 'bhk_range_max', 'commercial_floor_from', 'commercial_floor_to',
+          'commercial_min_size', 'commercial_max_size', 'commercial_size_type', 'commercial_size_uom',
+          'residential_pricing', 'commercial_pricing', 'image_count', 'cover_image_url', 'remarks',
+          'created_by', 'created_by_name', 'is_deleted', 'deleted_at', 'deleted_by', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidProject(data, projectId) {
+      return isValidProjectKeys(data)
+        && data.id == projectId
+        && data.project_code is string && data.project_code.size() <= 20 && data.project_code.matches('^PRJ-[0-9]{6,}$')
+        && data.project_name is string && data.project_name.size() >= 1 && data.project_name.size() <= 160
+        && data.developer_name is string && data.developer_name.size() >= 1 && data.developer_name.size() <= 160
+        && isOptionalNumber(data, 'project_land_area')
+        && (!('project_land_area_uom' in data) || data.project_land_area_uom == null || data.project_land_area_uom in ['Sq. Ft.', 'Sq. Meter', 'Sq. Yard'])
+        && data.project_type in ['Residential', 'Commercial']
+        && data.property_subtype in ['Apartments', 'Bungalows', 'Weekend Homes', 'Offices', 'Showrooms', 'Corporate Houses']
+        && (!('apartment_category' in data) || data.apartment_category == null || data.apartment_category in ['Exclusive Apartments', 'Apartments with Showrooms'])
+        && data.project_status in ['Ready to Move', 'Under Construction', 'Pre Launch']
+        && isOptionalString(data, 'possession_date', 30)
+        && isOptionalString(data, 'building_age', 40)
+        && data.rera_registered is bool
+        && isOptionalString(data, 'rera_number', 120)
+        && isOptionalNumber(data, 'loading_factor')
+        && (!('total_towers' in data) || data.total_towers == null || (data.total_towers is number && data.total_towers >= 0))
+        && (!('total_blocks' in data) || data.total_blocks == null || (data.total_blocks is number && data.total_blocks >= 0))
+        && (!('total_floors' in data) || data.total_floors == null || (data.total_floors is number && data.total_floors >= 0))
+        && (!('total_units' in data) || data.total_units == null || (data.total_units is number && data.total_units >= 0))
+        && (!('basement_floors' in data) || data.basement_floors == null || (data.basement_floors is number && data.basement_floors >= 0))
+        && isStringList(data, 'architect_names', 0, 20)
+        && data.locality is string && data.locality.size() >= 1 && data.locality.size() <= 120
+        && (!('google_map_location' in data) || data.google_map_location == null || data.google_map_location is map)
+        && isMapList(data, 'developer_contacts', 0, 20)
+        && isMapList(data, 'apartment_configs', 0, 100)
+        && isMapList(data, 'showroom_configs', 0, 100)
+        && (!('construction_compulsory' in data) || data.construction_compulsory == null || data.construction_compulsory is bool)
+        && isOptionalNumber(data, 'min_plot_area')
+        && isOptionalNumber(data, 'max_plot_area')
+        && isOptionalString(data, 'plot_area_uom', 20)
+        && isOptionalNumber(data, 'min_construction_area')
+        && isOptionalNumber(data, 'max_construction_area')
+        && isOptionalString(data, 'construction_area_uom', 20)
+        && isOptionalString(data, 'bhk_range_min', 40)
+        && isOptionalString(data, 'bhk_range_max', 40)
+        && isOptionalString(data, 'commercial_floor_from', 40)
+        && isOptionalString(data, 'commercial_floor_to', 40)
+        && isOptionalNumber(data, 'commercial_min_size')
+        && isOptionalNumber(data, 'commercial_max_size')
+        && (!('commercial_size_type' in data) || data.commercial_size_type == null || data.commercial_size_type in ['Carpet', 'Super Buildup'])
+        && isOptionalString(data, 'commercial_size_uom', 20)
+        && isMapList(data, 'residential_pricing', 0, 100)
+        && isMapList(data, 'commercial_pricing', 0, 100)
+        && data.image_count is number && data.image_count >= 0 && data.image_count <= 50
+        && isOptionalString(data, 'cover_image_url', 150000)
+        && isOptionalString(data, 'remarks', 2000)
+        && data.created_by is string && data.created_by.size() >= 1 && data.created_by.size() <= 128
+        && isOptionalString(data, 'created_by_name', 120)
+        && data.is_deleted is bool
+        && isOptionalString(data, 'deleted_at', 50)
+        && isOptionalString(data, 'deleted_by', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPropertyKeys(data) {
+      return data.keys().hasAll([
+          'id', 'property_code', 'project_id', 'project_code', 'project_name', 'project_type',
+          'property_subtype', 'locality', 'transaction_type', 'availability_status', 'ownership_type',
+          'unit_number', 'pricing_basis', 'contacts', 'image_count', 'created_by', 'is_deleted',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'property_code', 'project_id', 'project_code', 'project_name', 'project_type',
+          'property_subtype', 'locality', 'transaction_type', 'availability_status', 'ownership_type',
+          'block', 'floor', 'unit_number', 'bhk_config', 'configured_size_id', 'configured_size_label',
+          'configured_size_value', 'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom',
+          'total_price', 'carpet_area', 'carpet_area_uom', 'built_up_area', 'built_up_area_uom',
+          'super_built_up_area', 'super_built_up_area_uom', 'plot_area', 'plot_area_uom',
+          'construction_area', 'construction_area_uom', 'furnishing_status', 'parking_available',
+          'covered_parking_count', 'open_parking_count', 'parking_remarks', 'director_cabins',
+          'small_cabins', 'workstations', 'conference_rooms', 'washrooms', 'pantries', 'reception_areas',
+          'contacts', 'description', 'image_count', 'cover_image_url', 'created_by', 'created_by_name',
+          'is_deleted', 'deleted_at', 'deleted_by', 'createdAt', 'updatedAt'
+        ]);
+    }
+
+    function isValidProperty(data, propertyId) {
+      return isValidPropertyKeys(data)
+        && data.id == propertyId
+        && data.property_code is string && data.property_code.size() <= 20 && data.property_code.matches('^PRP-[0-9]{6,}$')
+        && isValidId(data.project_id)
+        && data.project_code is string && data.project_code.size() <= 20
+        && data.project_name is string && data.project_name.size() >= 1 && data.project_name.size() <= 160
+        && data.project_type in ['Residential', 'Commercial']
+        && data.property_subtype in ['Apartments', 'Bungalows', 'Weekend Homes', 'Offices', 'Showrooms', 'Corporate Houses']
+        && data.locality is string && data.locality.size() >= 1 && data.locality.size() <= 120
+        && data.transaction_type in ['Sale', 'Rent']
+        && data.availability_status in ['Available', 'On Hold', 'Sold', 'Rented']
+        && data.ownership_type in ['Owner', 'Broker', 'Developer', 'Estate Manager']
+        && isOptionalString(data, 'block', 60)
+        && isOptionalString(data, 'floor', 60)
+        && data.unit_number is string && data.unit_number.size() >= 1 && data.unit_number.size() <= 60
+        && isOptionalString(data, 'bhk_config', 60)
+        && isOptionalString(data, 'configured_size_id', 128)
+        && isOptionalString(data, 'configured_size_label', 160)
+        && isOptionalNumber(data, 'configured_size_value')
+        && (!('configured_size_type' in data) || data.configured_size_type == null || data.configured_size_type in ['Carpet', 'Super Buildup'])
+        && isOptionalString(data, 'configured_size_uom', 20)
+        && data.pricing_basis in ['per_area', 'total_price']
+        && isOptionalNumber(data, 'price_rate')
+        && isOptionalString(data, 'price_rate_uom', 30)
+        && isOptionalNumber(data, 'total_price')
+        && isOptionalNumber(data, 'carpet_area')
+        && isOptionalString(data, 'carpet_area_uom', 20)
+        && isOptionalNumber(data, 'built_up_area')
+        && isOptionalString(data, 'built_up_area_uom', 20)
+        && isOptionalNumber(data, 'super_built_up_area')
+        && isOptionalString(data, 'super_built_up_area_uom', 20)
+        && isOptionalNumber(data, 'plot_area')
+        && isOptionalString(data, 'plot_area_uom', 20)
+        && isOptionalNumber(data, 'construction_area')
+        && isOptionalString(data, 'construction_area_uom', 20)
+        && (!('furnishing_status' in data) || data.furnishing_status == null || data.furnishing_status in ['Unfurnished', 'Semi-Furnished', 'Fully Furnished'])
+        && (!('parking_available' in data) || data.parking_available == null || data.parking_available in ['Yes', 'No'])
+        && isOptionalNumber(data, 'covered_parking_count')
+        && isOptionalNumber(data, 'open_parking_count')
+        && isOptionalString(data, 'parking_remarks', 300)
+        && isOptionalNumber(data, 'director_cabins')
+        && isOptionalNumber(data, 'small_cabins')
+        && isOptionalNumber(data, 'workstations')
+        && isOptionalNumber(data, 'conference_rooms')
+        && isOptionalNumber(data, 'washrooms')
+        && isOptionalNumber(data, 'pantries')
+        && isOptionalNumber(data, 'reception_areas')
+        && isMapList(data, 'contacts', 1, 20)
+        && isOptionalString(data, 'description', 2000)
+        && data.image_count is number && data.image_count >= 0 && data.image_count <= 50
+        && isOptionalString(data, 'cover_image_url', 150000)
+        && data.created_by is string && data.created_by.size() >= 1 && data.created_by.size() <= 128
+        && isOptionalString(data, 'created_by_name', 120)
+        && data.is_deleted is bool
+        && isOptionalString(data, 'deleted_at', 50)
+        && isOptionalString(data, 'deleted_by', 128)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryImage(data, imageId, parentId) {
+      return data.keys().hasAll(['id', 'parent_id', 'data_url', 'sort_order', 'uploaded_by', 'createdAt'])
+        && data.keys().hasOnly(['id', 'parent_id', 'data_url', 'caption', 'sort_order', 'uploaded_by', 'createdAt'])
+        && data.id == imageId
+        && data.parent_id == parentId
+        && data.data_url is string && data.data_url.size() >= 10 && data.data_url.size() <= 350000
+        && isOptionalString(data, 'caption', 200)
+        && data.sort_order is number && data.sort_order >= 0
+        && data.uploaded_by is string && data.uploaded_by.size() >= 1 && data.uploaded_by.size() <= 128
+        && data.createdAt == request.time;
+    }
+
     // ==================== COLLECTION MATCH RULES ====================
 
     match /test/connection {
@@ -489,6 +673,18 @@ service cloud.firestore {
             isActiveUser()
             && incoming().diff(existing()).affectedKeys().hasOnly(['lead_seq', 'updatedAt'])
             && incoming().lead_seq == existing().lead_seq + 1
+          )
+          || (
+            isActiveUser()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['project_seq', 'updatedAt'])
+            && incoming().project_seq is number && incoming().project_seq >= 1
+            && (!('project_seq' in existing()) || existing().project_seq == null || incoming().project_seq > existing().project_seq)
+          )
+          || (
+            isActiveUser()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['property_seq', 'updatedAt'])
+            && incoming().property_seq is number && incoming().property_seq >= 1
+            && (!('property_seq' in existing()) || existing().property_seq == null || incoming().property_seq > existing().property_seq)
           )
         );
     }
@@ -826,6 +1022,121 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isSuperAdmin();
       allow list: if isSuperAdmin();
       allow create: if isValidId(logId) && isEmailVerified() && isValidLoginLog(incoming(), logId);
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && (isSuperAdmin() || (isActiveUser() && existing().is_deleted == false));
+      allow list: if isSuperAdmin() || (isActiveUser() && resource.data.is_deleted == false);
+      allow create: if isValidId(projectId)
+        && (isSuperAdmin() || isActiveUser())
+        && isValidProject(incoming(), projectId)
+        && incoming().created_by == request.auth.uid
+        && incoming().is_deleted == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId)
+        && (isSuperAdmin() || isActiveUser())
+        && isValidProject(incoming(), projectId)
+        && incoming().created_by == existing().created_by
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin()
+          || (
+            existing().is_deleted == false
+            && incoming().is_deleted == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'project_name', 'developer_name', 'project_land_area', 'project_land_area_uom',
+              'project_type', 'property_subtype', 'apartment_category', 'project_status',
+              'possession_date', 'building_age', 'rera_registered', 'rera_number', 'loading_factor',
+              'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
+              'architect_names', 'locality', 'google_map_location', 'developer_contacts',
+              'apartment_configs', 'showroom_configs', 'construction_compulsory', 'min_plot_area',
+              'max_plot_area', 'plot_area_uom', 'min_construction_area', 'max_construction_area',
+              'construction_area_uom', 'bhk_range_min', 'bhk_range_max', 'commercial_floor_from',
+              'commercial_floor_to', 'commercial_min_size', 'commercial_max_size',
+              'commercial_size_type', 'commercial_size_uom', 'residential_pricing', 'commercial_pricing',
+              'image_count', 'cover_image_url', 'remarks', 'updatedAt'
+            ])
+          )
+        );
+
+      match /images/{imageId} {
+        allow get, list: if isValidId(projectId) && (
+          isSuperAdmin()
+          || (isActiveUser() && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false)
+        );
+        allow create: if isValidId(projectId)
+          && isValidId(imageId)
+          && (isSuperAdmin() || isActiveUser())
+          && isValidInventoryImage(incoming(), imageId, projectId)
+          && incoming().uploaded_by == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId));
+        allow delete: if isValidId(projectId)
+          && isValidId(imageId)
+          && (
+            isSuperAdmin()
+            || (isActiveUser() && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false)
+          );
+      }
+    }
+
+    match /properties/{propertyId} {
+      allow get: if isValidId(propertyId) && (isSuperAdmin() || (isActiveUser() && existing().is_deleted == false));
+      allow list: if isSuperAdmin() || (isActiveUser() && resource.data.is_deleted == false);
+      allow create: if isValidId(propertyId)
+        && (isSuperAdmin() || isActiveUser())
+        && isValidProperty(incoming(), propertyId)
+        && incoming().created_by == request.auth.uid
+        && incoming().is_deleted == false
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().project_id));
+      allow update: if isValidId(propertyId)
+        && (isSuperAdmin() || isActiveUser())
+        && isValidProperty(incoming(), propertyId)
+        && incoming().created_by == existing().created_by
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/projects/$(incoming().project_id))
+        && (
+          isSuperAdmin()
+          || (
+            existing().is_deleted == false
+            && incoming().is_deleted == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'project_id', 'project_code', 'project_name', 'project_type', 'property_subtype', 'locality',
+              'transaction_type', 'availability_status', 'ownership_type', 'block', 'floor', 'unit_number',
+              'bhk_config', 'configured_size_id', 'configured_size_label', 'configured_size_value',
+              'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom', 'total_price',
+              'carpet_area', 'carpet_area_uom', 'built_up_area', 'built_up_area_uom',
+              'super_built_up_area', 'super_built_up_area_uom', 'plot_area', 'plot_area_uom',
+              'construction_area', 'construction_area_uom', 'furnishing_status', 'parking_available',
+              'covered_parking_count', 'open_parking_count', 'parking_remarks', 'director_cabins',
+              'small_cabins', 'workstations', 'conference_rooms', 'washrooms', 'pantries',
+              'reception_areas', 'contacts', 'description', 'image_count', 'cover_image_url', 'updatedAt'
+            ])
+          )
+        );
+
+      match /images/{imageId} {
+        allow get, list: if isValidId(propertyId) && (
+          isSuperAdmin()
+          || (isActiveUser() && get(/databases/$(database)/documents/properties/$(propertyId)).data.is_deleted == false)
+        );
+        allow create: if isValidId(propertyId)
+          && isValidId(imageId)
+          && (isSuperAdmin() || isActiveUser())
+          && isValidInventoryImage(incoming(), imageId, propertyId)
+          && incoming().uploaded_by == request.auth.uid
+          && exists(/databases/$(database)/documents/properties/$(propertyId));
+        allow delete: if isValidId(propertyId)
+          && isValidId(imageId)
+          && (
+            isSuperAdmin()
+            || (isActiveUser() && get(/databases/$(database)/documents/properties/$(propertyId)).data.is_deleted == false)
+          );
+      }
     }
   }
 }

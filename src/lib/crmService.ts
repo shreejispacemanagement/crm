@@ -48,6 +48,7 @@ import {
   handleFirestoreError,
   withFirestoreRetry,
 } from './firebase.ts';
+import { fetchActiveProjects, handleInventoryRequest } from './inventoryService.ts';
 
 let uidCounter = 0;
 function uidGen(prefix: string): string {
@@ -1793,6 +1794,12 @@ export async function dispatchCrmRequest<T = unknown>(
       );
       if (inUse) {
         throw new Error('This master value is already used by existing leads. Deactivate it instead of deleting.');
+      }
+      if (existing.category === 'locality') {
+        const activeProjects = await fetchActiveProjects();
+        if (activeProjects.some((p) => p.locality === existing.name)) {
+          throw new Error('This locality is used by existing projects. Deactivate it instead of deleting.');
+        }
       }
       await deleteDoc(ref);
       await writeAudit({
@@ -3995,6 +4002,11 @@ export async function dispatchCrmRequest<T = unknown>(
       .sort((a, b) => b.created_at.localeCompare(a.created_at))
       .slice(0, 150);
     return { history } as T;
+  }
+
+  if (path.startsWith('/api/projects') || path.startsWith('/api/properties')) {
+    const res = await handleInventoryRequest<T>(path, params, method, body, user);
+    if (res.handled) return res.data as T;
   }
 
   throw new Error(`Unsupported CRM operation: ${method} ${path}`);

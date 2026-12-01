@@ -1,0 +1,1563 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import {
+  BUILDING_AGE_OPTIONS,
+  INVENTORY_AREA_UOMS,
+  INVENTORY_RATE_UOMS,
+  INVENTORY_SIZE_TYPES,
+  PROJECT_STATUS_OPTIONS,
+  PROJECT_SUBTYPES_BY_TYPE,
+  PROPERTY_AVAILABILITY_STATUSES,
+  PROPERTY_FURNISHING_OPTIONS,
+  PROPERTY_OWNERSHIP_TYPES,
+  type ApartmentCategory,
+  type BuildingAgeOption,
+  type InventoryAreaUom,
+  type InventoryImageRecord,
+  type InventoryRateUom,
+  type InventorySizeType,
+  type ProjectApartmentConfigRow,
+  type ProjectCommercialPricingRow,
+  type ProjectDeveloperContact,
+  type ProjectMapLocation,
+  type ProjectRecord,
+  type ProjectResidentialPricingRow,
+  type ProjectShowroomConfigRow,
+  type ProjectStatus,
+  type ProjectSubType,
+  type ProjectType,
+  type PropertyAvailabilityStatus,
+  type PropertyContact,
+  type PropertyFurnishingStatus,
+  type PropertyOwnershipType,
+  type PropertyPricingBasis,
+  type PropertyRecord,
+  type PropertyTransactionType,
+  type UserProfile,
+} from '../types.ts';
+import { tsToIso } from './crmAuth.ts';
+import {
+  OperationType,
+  auth,
+  db,
+  ensureFirestoreOnline,
+  handleFirestoreError,
+  withFirestoreRetry,
+} from './firebase.ts';
+import { createThumbnailDataUrl } from './imageUtils.ts';
+
+let invUidCounter = 0;
+function uidGen(prefix: string): string {
+  invUidCounter = (invUidCounter + 1) % 100000;
+  return `${prefix}_${Date.now()}_${invUidCounter}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function isValidIndianMobile(val: string): boolean {
+  return /^[6-9][0-9]{9}$/.test(val.trim());
+}
+
+function toFiniteNumberOrNull(val: unknown): number | null {
+  if (val === undefined || val === null || val === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+}
+
+function toNonNegIntOrNull(val: unknown): number | null {
+  const n = toFiniteNumberOrNull(val);
+  if (n === null) return null;
+  if (n < 0) throw new Error('Numeric layout/parking counts cannot be negative.');
+  return Math.floor(n);
+}
+
+function asAreaUomOrNull(val: unknown): InventoryAreaUom | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return INVENTORY_AREA_UOMS.includes(s as InventoryAreaUom) ? (s as InventoryAreaUom) : null;
+}
+
+function asSizeTypeOrNull(val: unknown): InventorySizeType | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return INVENTORY_SIZE_TYPES.includes(s as InventorySizeType) ? (s as InventorySizeType) : null;
+}
+
+function asRateUomOrNull(val: unknown): InventoryRateUom | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return INVENTORY_RATE_UOMS.includes(s as InventoryRateUom) ? (s as InventoryRateUom) : null;
+}
+
+function extractCodeSeq(val: string, prefix: 'PRJ' | 'PRP'): number {
+  const re = new RegExp(`^${prefix}[_-](\\d+)$`, 'i');
+  const m = re.exec(val.trim());
+  return m ? Number(m[1]) || 0 : 0;
+}
+
+export function mapInventoryImageDoc(id: string, data: Record<string, unknown>): InventoryImageRecord {
+  return {
+    id,
+    parent_id: String(data.parent_id || ''),
+    data_url: String(data.data_url || ''),
+    caption: data.caption ? String(data.caption) : null,
+    sort_order: Number(data.sort_order || 0),
+    uploaded_by: String(data.uploaded_by || ''),
+    created_at: tsToIso(data.createdAt),
+  };
+}
+
+export function mapProjectDoc(id: string, data: Record<string, unknown>): ProjectRecord {
+  const rawLoc = data.google_map_location;
+  let googleMapLocation: ProjectMapLocation | null = null;
+  if (rawLoc && typeof rawLoc === 'object' && 'lat' in rawLoc && 'lng' in rawLoc) {
+    const locObj = rawLoc as Record<string, unknown>;
+    const lat = Number(locObj.lat);
+    const lng = Number(locObj.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      googleMapLocation = {
+        lat,
+        lng,
+        formatted_address: locObj.formatted_address ? String(locObj.formatted_address) : undefined,
+        place_id: locObj.place_id ? String(locObj.place_id) : undefined,
+      };
+    }
+  }
+
+  return {
+    id,
+    project_code: String(data.project_code || ''),
+    project_name: String(data.project_name || ''),
+    developer_name: String(data.developer_name || ''),
+    project_land_area: toFiniteNumberOrNull(data.project_land_area),
+    project_land_area_uom: asAreaUomOrNull(data.project_land_area_uom),
+    project_type: (data.project_type === 'Commercial' ? 'Commercial' : 'Residential') as ProjectType,
+    property_subtype: String(data.property_subtype || 'Apartments') as ProjectSubType,
+    apartment_category:
+      data.apartment_category === 'Exclusive Apartments' || data.apartment_category === 'Apartments with Showrooms'
+        ? (data.apartment_category as ApartmentCategory)
+        : null,
+    project_status: String(data.project_status || 'Ready to Move') as ProjectStatus,
+    possession_date: data.possession_date ? String(data.possession_date) : null,
+    building_age: data.building_age ? (String(data.building_age) as BuildingAgeOption) : null,
+    rera_registered: Boolean(data.rera_registered),
+    rera_number: data.rera_number ? String(data.rera_number) : null,
+    loading_factor: toFiniteNumberOrNull(data.loading_factor),
+    total_towers: toFiniteNumberOrNull(data.total_towers),
+    total_blocks: toFiniteNumberOrNull(data.total_blocks),
+    total_floors: toFiniteNumberOrNull(data.total_floors),
+    total_units: toFiniteNumberOrNull(data.total_units),
+    basement_floors: toFiniteNumberOrNull(data.basement_floors),
+    architect_names: Array.isArray(data.architect_names) ? (data.architect_names as string[]) : [],
+    locality: String(data.locality || ''),
+    google_map_location: googleMapLocation,
+    developer_contacts: Array.isArray(data.developer_contacts)
+      ? (data.developer_contacts as ProjectDeveloperContact[])
+      : [],
+    apartment_configs: Array.isArray(data.apartment_configs)
+      ? (data.apartment_configs as ProjectApartmentConfigRow[])
+      : [],
+    showroom_configs: Array.isArray(data.showroom_configs)
+      ? (data.showroom_configs as ProjectShowroomConfigRow[])
+      : [],
+    construction_compulsory:
+      typeof data.construction_compulsory === 'boolean' ? data.construction_compulsory : null,
+    min_plot_area: toFiniteNumberOrNull(data.min_plot_area),
+    max_plot_area: toFiniteNumberOrNull(data.max_plot_area),
+    plot_area_uom: asAreaUomOrNull(data.plot_area_uom),
+    min_construction_area: toFiniteNumberOrNull(data.min_construction_area),
+    max_construction_area: toFiniteNumberOrNull(data.max_construction_area),
+    construction_area_uom: asAreaUomOrNull(data.construction_area_uom),
+    bhk_range_min: data.bhk_range_min ? String(data.bhk_range_min) : null,
+    bhk_range_max: data.bhk_range_max ? String(data.bhk_range_max) : null,
+    commercial_floor_from: data.commercial_floor_from ? String(data.commercial_floor_from) : null,
+    commercial_floor_to: data.commercial_floor_to ? String(data.commercial_floor_to) : null,
+    commercial_min_size: toFiniteNumberOrNull(data.commercial_min_size),
+    commercial_max_size: toFiniteNumberOrNull(data.commercial_max_size),
+    commercial_size_type: asSizeTypeOrNull(data.commercial_size_type),
+    commercial_size_uom: asAreaUomOrNull(data.commercial_size_uom),
+    residential_pricing: Array.isArray(data.residential_pricing)
+      ? (data.residential_pricing as ProjectResidentialPricingRow[])
+      : [],
+    commercial_pricing: Array.isArray(data.commercial_pricing)
+      ? (data.commercial_pricing as ProjectCommercialPricingRow[])
+      : [],
+    image_count: Number(data.image_count || 0),
+    cover_image_url: data.cover_image_url ? String(data.cover_image_url) : null,
+    remarks: data.remarks ? String(data.remarks) : null,
+    created_by: String(data.created_by || ''),
+    created_by_name: data.created_by_name ? String(data.created_by_name) : undefined,
+    is_deleted: data.is_deleted === true ? 1 : 0,
+    deleted_at: data.deleted_at ? String(data.deleted_at) : null,
+    deleted_by: data.deleted_by ? String(data.deleted_by) : null,
+    created_at: tsToIso(data.createdAt),
+    updated_at: tsToIso(data.updatedAt),
+  };
+}
+
+export function mapPropertyDoc(id: string, data: Record<string, unknown>): PropertyRecord {
+  return {
+    id,
+    property_code: String(data.property_code || ''),
+    project_id: String(data.project_id || ''),
+    project_code: String(data.project_code || ''),
+    project_name: String(data.project_name || ''),
+    project_type: (data.project_type === 'Commercial' ? 'Commercial' : 'Residential') as ProjectType,
+    property_subtype: String(data.property_subtype || 'Apartments') as ProjectSubType,
+    locality: String(data.locality || ''),
+    transaction_type: (data.transaction_type === 'Rent' ? 'Rent' : 'Sale') as PropertyTransactionType,
+    availability_status: (PROPERTY_AVAILABILITY_STATUSES.includes(
+      String(data.availability_status) as PropertyAvailabilityStatus
+    )
+      ? String(data.availability_status)
+      : 'Available') as PropertyAvailabilityStatus,
+    ownership_type: (PROPERTY_OWNERSHIP_TYPES.includes(
+      String(data.ownership_type) as PropertyOwnershipType
+    )
+      ? String(data.ownership_type)
+      : 'Owner') as PropertyOwnershipType,
+    block: data.block ? String(data.block) : null,
+    floor: data.floor ? String(data.floor) : null,
+    unit_number: String(data.unit_number || ''),
+    bhk_config: data.bhk_config ? String(data.bhk_config) : null,
+    configured_size_id: data.configured_size_id ? String(data.configured_size_id) : null,
+    configured_size_label: data.configured_size_label ? String(data.configured_size_label) : null,
+    configured_size_value: toFiniteNumberOrNull(data.configured_size_value),
+    configured_size_type: asSizeTypeOrNull(data.configured_size_type),
+    configured_size_uom: asAreaUomOrNull(data.configured_size_uom),
+    pricing_basis: (data.pricing_basis === 'per_area' ? 'per_area' : 'total_price') as PropertyPricingBasis,
+    price_rate: toFiniteNumberOrNull(data.price_rate),
+    price_rate_uom: asRateUomOrNull(data.price_rate_uom),
+    total_price: toFiniteNumberOrNull(data.total_price),
+    carpet_area: toFiniteNumberOrNull(data.carpet_area),
+    carpet_area_uom: asAreaUomOrNull(data.carpet_area_uom),
+    built_up_area: toFiniteNumberOrNull(data.built_up_area),
+    built_up_area_uom: asAreaUomOrNull(data.built_up_area_uom),
+    super_built_up_area: toFiniteNumberOrNull(data.super_built_up_area),
+    super_built_up_area_uom: asAreaUomOrNull(data.super_built_up_area_uom),
+    plot_area: toFiniteNumberOrNull(data.plot_area),
+    plot_area_uom: asAreaUomOrNull(data.plot_area_uom),
+    construction_area: toFiniteNumberOrNull(data.construction_area),
+    construction_area_uom: asAreaUomOrNull(data.construction_area_uom),
+    furnishing_status: PROPERTY_FURNISHING_OPTIONS.includes(
+      String(data.furnishing_status) as PropertyFurnishingStatus
+    )
+      ? (String(data.furnishing_status) as PropertyFurnishingStatus)
+      : null,
+    parking_available:
+      data.parking_available === 'Yes' || data.parking_available === 'No' ? data.parking_available : null,
+    covered_parking_count: toFiniteNumberOrNull(data.covered_parking_count),
+    open_parking_count: toFiniteNumberOrNull(data.open_parking_count),
+    parking_remarks: data.parking_remarks ? String(data.parking_remarks) : null,
+    director_cabins: toFiniteNumberOrNull(data.director_cabins),
+    small_cabins: toFiniteNumberOrNull(data.small_cabins),
+    workstations: toFiniteNumberOrNull(data.workstations),
+    conference_rooms: toFiniteNumberOrNull(data.conference_rooms),
+    washrooms: toFiniteNumberOrNull(data.washrooms),
+    pantries: toFiniteNumberOrNull(data.pantries),
+    reception_areas: toFiniteNumberOrNull(data.reception_areas),
+    contacts: Array.isArray(data.contacts) ? (data.contacts as PropertyContact[]) : [],
+    description: data.description ? String(data.description) : null,
+    image_count: Number(data.image_count || 0),
+    cover_image_url: data.cover_image_url ? String(data.cover_image_url) : null,
+    created_by: String(data.created_by || ''),
+    created_by_name: data.created_by_name ? String(data.created_by_name) : undefined,
+    is_deleted: data.is_deleted === true ? 1 : 0,
+    deleted_at: data.deleted_at ? String(data.deleted_at) : null,
+    deleted_by: data.deleted_by ? String(data.deleted_by) : null,
+    created_at: tsToIso(data.createdAt),
+    updated_at: tsToIso(data.updatedAt),
+  };
+}
+
+export async function fetchActiveProjects(): Promise<ProjectRecord[]> {
+  try {
+    const q = query(collection(db, 'projects'), where('is_deleted', '==', false));
+    const snap = await withFirestoreRetry(() => getDocs(q));
+    return snap.docs
+      .map((d) => mapProjectDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'projects');
+  }
+}
+
+export async function fetchActiveProperties(): Promise<PropertyRecord[]> {
+  try {
+    const q = query(collection(db, 'properties'), where('is_deleted', '==', false));
+    const snap = await withFirestoreRetry(() => getDocs(q));
+    return snap.docs
+      .map((d) => mapPropertyDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'properties');
+  }
+}
+
+async function allocateSequenceCode(prefix: 'PRJ' | 'PRP'): Promise<string> {
+  const seqField = prefix === 'PRJ' ? 'project_seq' : 'property_seq';
+  const collName = prefix === 'PRJ' ? 'projects' : 'properties';
+  const codeField = prefix === 'PRJ' ? 'project_code' : 'property_code';
+
+  let maxSeq = 0;
+  try {
+    const q = query(collection(db, collName), where('is_deleted', '==', false));
+    const snap = await withFirestoreRetry(() => getDocs(q));
+    for (const d of snap.docs) {
+      const s1 = extractCodeSeq(d.id, prefix);
+      const s2 = extractCodeSeq(String(d.data()[codeField] || ''), prefix);
+      if (s1 > maxSeq) maxSeq = s1;
+      if (s2 > maxSeq) maxSeq = s2;
+    }
+  } catch {
+    // non-fatal floor scan
+  }
+
+  try {
+    return await withFirestoreRetry(() =>
+      runTransaction(db, async (tx) => {
+        const ref = doc(db, 'settings', 'workspace');
+        const snap = await tx.get(ref);
+        if (!snap.exists()) {
+          throw new Error('Workspace settings not initialized yet.');
+        }
+        const current = Number(snap.data()[seqField] || 0);
+        const base = Math.max(current, maxSeq);
+        const nextSeq = base + 1;
+        tx.update(ref, {
+          [seqField]: nextSeq,
+          updatedAt: serverTimestamp(),
+        });
+        return `${prefix}-${String(nextSeq).padStart(6, '0')}`;
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'settings/workspace');
+  }
+}
+
+async function writeInventoryAudit(params: {
+  entityType: 'project' | 'property';
+  entityId: string;
+  actionType: string;
+  fieldName?: string | null;
+  previousValue?: string | null;
+  newValue?: string | null;
+  remarks?: string | null;
+  user: UserProfile;
+}): Promise<void> {
+  const id = uidGen('audit');
+  const actorUid = auth.currentUser?.uid || params.user.uid || params.user.id;
+  const actorName = (params.user.full_name || params.user.email || 'User').trim().slice(0, 120);
+  try {
+    await withFirestoreRetry(() =>
+      setDoc(doc(db, 'auditLogs', id), {
+        id,
+        entity_type: params.entityType,
+        entity_id: params.entityId.slice(0, 128),
+        lead_id: null,
+        lead_code: null,
+        lead_assigned_to_email: null,
+        action_type: params.actionType.slice(0, 80),
+        field_name: params.fieldName ? params.fieldName.slice(0, 80) : null,
+        previous_value:
+          params.previousValue !== undefined && params.previousValue !== null
+            ? String(params.previousValue).slice(0, 2000)
+            : null,
+        new_value:
+          params.newValue !== undefined && params.newValue !== null
+            ? String(params.newValue).slice(0, 2000)
+            : null,
+        remarks: params.remarks ? params.remarks.slice(0, 2000) : null,
+        employee_id: actorUid,
+        employee_name: actorName,
+        createdAt: serverTimestamp(),
+      })
+    );
+  } catch {
+    // Non-blocking audit
+  }
+}
+
+function sanitizeProjectPayload(body: Record<string, unknown>) {
+  const projectName = String(body.project_name || '').trim().slice(0, 160);
+  const developerName = String(body.developer_name || '').trim().slice(0, 160);
+  if (!projectName) throw new Error('Project Name is mandatory.');
+  if (!developerName) throw new Error('Developer Name is mandatory.');
+
+  const projectType = String(body.project_type || '') as ProjectType;
+  if (projectType !== 'Residential' && projectType !== 'Commercial') {
+    throw new Error('Project Type must be Residential or Commercial.');
+  }
+
+  const propertySubtype = String(body.property_subtype || '') as ProjectSubType;
+  if (!PROJECT_SUBTYPES_BY_TYPE[projectType].includes(propertySubtype)) {
+    throw new Error(`Invalid Property Sub Type "${propertySubtype}" for ${projectType}.`);
+  }
+
+  let apartmentCategory: ApartmentCategory | null = null;
+  if (projectType === 'Residential' && propertySubtype === 'Apartments') {
+    const cat = String(body.apartment_category || '');
+    if (cat !== 'Exclusive Apartments' && cat !== 'Apartments with Showrooms') {
+      throw new Error('Select Apartment Category: Exclusive Apartments or Apartments with Showrooms.');
+    }
+    apartmentCategory = cat;
+  }
+
+  const projectStatus = String(body.project_status || '') as ProjectStatus;
+  if (!PROJECT_STATUS_OPTIONS.includes(projectStatus)) {
+    throw new Error('Invalid Project Status.');
+  }
+
+  let possessionDate: string | null = null;
+  let buildingAge: BuildingAgeOption | null = null;
+  if (projectStatus === 'Ready to Move') {
+    if (body.building_age) {
+      const ageStr = String(body.building_age).trim() as BuildingAgeOption;
+      if (!BUILDING_AGE_OPTIONS.includes(ageStr)) {
+        throw new Error('Invalid Building Age option.');
+      }
+      buildingAge = ageStr;
+    }
+  } else {
+    possessionDate = body.possession_date ? String(body.possession_date).trim().slice(0, 30) : null;
+    if (!possessionDate) {
+      throw new Error(`Possession Date is mandatory when Project Status is ${projectStatus}.`);
+    }
+  }
+
+  const reraRegistered = Boolean(body.rera_registered);
+  const reraNumber = reraRegistered ? String(body.rera_number || '').trim().slice(0, 120) : null;
+  if (reraRegistered && !reraNumber) {
+    throw new Error('RERA Number is mandatory when RERA Registered is Yes.');
+  }
+
+  const locality = String(body.locality || '').trim().slice(0, 120);
+  if (!locality) {
+    throw new Error('Project Location (Locality) is mandatory.');
+  }
+
+  const projectLandArea = toFiniteNumberOrNull(body.project_land_area);
+  if (projectLandArea !== null && projectLandArea <= 0) {
+    throw new Error('Project Land Area must be greater than zero.');
+  }
+  const projectLandAreaUom = projectLandArea !== null ? asAreaUomOrNull(body.project_land_area_uom) || 'Sq. Yard' : null;
+
+  const loadingFactor = toFiniteNumberOrNull(body.loading_factor);
+  if (loadingFactor !== null && (loadingFactor < 0 || loadingFactor > 100)) {
+    throw new Error('Loading Factor (%) must be between 0 and 100.');
+  }
+
+  const parseProjectCount = (raw: unknown, label: string): number | null => {
+    const n = toFiniteNumberOrNull(raw);
+    if (n === null) return null;
+    if (n < 0 || !Number.isInteger(n)) {
+      throw new Error(`${label} must be a whole number (0 or greater).`);
+    }
+    return n;
+  };
+
+  const totalTowers = parseProjectCount(body.total_towers, 'Total Towers');
+  const totalBlocks = parseProjectCount(body.total_blocks, 'Total Blocks');
+  const totalFloors = parseProjectCount(body.total_floors, 'Total Floors');
+  const totalUnits = parseProjectCount(body.total_units, 'Total Units');
+  const basementFloors = parseProjectCount(body.basement_floors, 'Basement Floors');
+
+  const architectNames = Array.isArray(body.architect_names)
+    ? body.architect_names
+        .map((x) => String(x || '').trim().slice(0, 120))
+        .filter((x) => x.length > 0)
+        .slice(0, 20)
+    : [];
+
+  let googleMapLocation: ProjectMapLocation | null = null;
+  if (body.google_map_location && typeof body.google_map_location === 'object') {
+    const loc = body.google_map_location as Record<string, unknown>;
+    const lat = Number(loc.lat);
+    const lng = Number(loc.lng);
+    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      googleMapLocation = {
+        lat,
+        lng,
+        ...(loc.formatted_address ? { formatted_address: String(loc.formatted_address).slice(0, 300) } : {}),
+        ...(loc.place_id ? { place_id: String(loc.place_id).slice(0, 160) } : {}),
+      };
+    }
+  }
+
+  const developerContacts: ProjectDeveloperContact[] = [];
+  if (Array.isArray(body.developer_contacts)) {
+    for (const raw of body.developer_contacts.slice(0, 20)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const name = String(r.contact_person_name || '').trim().slice(0, 120);
+      const designation = String(r.designation || '').trim().slice(0, 100);
+      const mobile = String(r.mobile_number || '').trim();
+      const alt = r.alternate_number ? String(r.alternate_number).trim() : null;
+      const email = r.email ? String(r.email).trim().slice(0, 200) : null;
+      if (!name && !mobile) continue;
+      if (!name) throw new Error('Developer Contact Person Name is mandatory.');
+      if (!isValidIndianMobile(mobile)) {
+        throw new Error(`Developer contact "${name}" requires a valid 10-digit Indian mobile number.`);
+      }
+      if (alt && !isValidIndianMobile(alt)) {
+        throw new Error(`Alternate number for "${name}" must be a valid 10-digit Indian mobile.`);
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new Error(`Invalid email format for developer contact "${name}".`);
+      }
+      developerContacts.push({
+        id: r.id ? String(r.id).slice(0, 64) : uidGen('dc'),
+        contact_person_name: name,
+        designation,
+        mobile_number: mobile,
+        alternate_number: alt,
+        email,
+      });
+    }
+  }
+
+  // Subtype-specific configs
+  const apartmentConfigs: ProjectApartmentConfigRow[] = [];
+  const showroomConfigs: ProjectShowroomConfigRow[] = [];
+  let constructionCompulsory: boolean | null = null;
+  let minPlotArea: number | null = null;
+  let maxPlotArea: number | null = null;
+  let plotAreaUom: InventoryAreaUom | null = null;
+  let minConstructionArea: number | null = null;
+  let maxConstructionArea: number | null = null;
+  let constructionAreaUom: InventoryAreaUom | null = null;
+  let bhkRangeMin: string | null = null;
+  let bhkRangeMax: string | null = null;
+  let commercialFloorFrom: string | null = null;
+  let commercialFloorTo: string | null = null;
+  let commercialMinSize: number | null = null;
+  let commercialMaxSize: number | null = null;
+  let commercialSizeType: InventorySizeType | null = null;
+  let commercialSizeUom: InventoryAreaUom | null = null;
+  const residentialPricing: ProjectResidentialPricingRow[] = [];
+  const commercialPricing: ProjectCommercialPricingRow[] = [];
+
+  if (projectType === 'Residential' && propertySubtype === 'Apartments') {
+    if (Array.isArray(body.apartment_configs)) {
+      for (const raw of body.apartment_configs.slice(0, 100)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const block = String(r.block || '').trim().slice(0, 40);
+        const bhk = String(r.bhk || '').trim().slice(0, 40);
+        const size = toFiniteNumberOrNull(r.size);
+        const sizeType = asSizeTypeOrNull(r.size_type) || 'Carpet';
+        const uom = asAreaUomOrNull(r.uom) || 'Sq. Ft.';
+        if (!block && !bhk && size === null) continue;
+        if (!block || !bhk || size === null || size <= 0) {
+          throw new Error('Each Apartment configuration row requires Block, BHK, exact Size (> 0), and UOM.');
+        }
+        apartmentConfigs.push({
+          id: r.id ? String(r.id).slice(0, 64) : uidGen('apt'),
+          block,
+          bhk,
+          size,
+          size_type: sizeType,
+          uom,
+        });
+      }
+    }
+
+    if (apartmentCategory === 'Apartments with Showrooms' && Array.isArray(body.showroom_configs)) {
+      for (const raw of body.showroom_configs.slice(0, 100)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const block = String(r.block || '').trim().slice(0, 40);
+        const floor = String(r.floor || '').trim().slice(0, 40);
+        const size = toFiniteNumberOrNull(r.size);
+        const sizeType = asSizeTypeOrNull(r.size_type) || 'Carpet';
+        const uom = asAreaUomOrNull(r.uom) || 'Sq. Ft.';
+        if (!block && !floor && size === null) continue;
+        if (!block || !floor || size === null || size <= 0) {
+          throw new Error('Each Showroom configuration row requires Block, Floor, exact Size (> 0), and UOM.');
+        }
+        showroomConfigs.push({
+          id: r.id ? String(r.id).slice(0, 64) : uidGen('shr'),
+          block,
+          floor,
+          size,
+          size_type: sizeType,
+          uom,
+        });
+      }
+    }
+  } else if (projectType === 'Residential' && (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes')) {
+    constructionCompulsory = Boolean(body.construction_compulsory);
+    minPlotArea = toFiniteNumberOrNull(body.min_plot_area);
+    maxPlotArea = toFiniteNumberOrNull(body.max_plot_area);
+    plotAreaUom =
+      minPlotArea !== null || maxPlotArea !== null ? asAreaUomOrNull(body.plot_area_uom) || 'Sq. Yard' : null;
+    if (minPlotArea !== null && maxPlotArea !== null && minPlotArea > maxPlotArea) {
+      throw new Error('Minimum Plot Area cannot exceed Maximum Plot Area.');
+    }
+    if (constructionCompulsory) {
+      minConstructionArea = toFiniteNumberOrNull(body.min_construction_area);
+      maxConstructionArea = toFiniteNumberOrNull(body.max_construction_area);
+      constructionAreaUom =
+        minConstructionArea !== null || maxConstructionArea !== null
+          ? asAreaUomOrNull(body.construction_area_uom) || 'Sq. Ft.'
+          : null;
+      if (minConstructionArea !== null && maxConstructionArea !== null && minConstructionArea > maxConstructionArea) {
+        throw new Error('Minimum Construction Area cannot exceed Maximum Construction Area.');
+      }
+      bhkRangeMin = body.bhk_range_min ? String(body.bhk_range_min).trim().slice(0, 40) : null;
+      bhkRangeMax = body.bhk_range_max ? String(body.bhk_range_max).trim().slice(0, 40) : null;
+    }
+  } else if (projectType === 'Commercial') {
+    commercialFloorFrom = body.commercial_floor_from ? String(body.commercial_floor_from).trim().slice(0, 40) : null;
+    commercialFloorTo = body.commercial_floor_to ? String(body.commercial_floor_to).trim().slice(0, 40) : null;
+    commercialMinSize = toFiniteNumberOrNull(body.commercial_min_size);
+    commercialMaxSize = toFiniteNumberOrNull(body.commercial_max_size);
+    commercialSizeType =
+      commercialMinSize !== null || commercialMaxSize !== null
+        ? asSizeTypeOrNull(body.commercial_size_type) || 'Carpet'
+        : null;
+    commercialSizeUom =
+      commercialMinSize !== null || commercialMaxSize !== null
+        ? asAreaUomOrNull(body.commercial_size_uom) || 'Sq. Ft.'
+        : null;
+    if (commercialMinSize !== null && commercialMaxSize !== null && commercialMinSize > commercialMaxSize) {
+      throw new Error('Commercial Minimum Size cannot exceed Maximum Size.');
+    }
+  }
+
+  // Optional Reference Pricing Tables
+  if (projectType === 'Residential' && Array.isArray(body.residential_pricing)) {
+    for (const raw of body.residential_pricing.slice(0, 100)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const method = r.pricing_method === 'unit_wise' ? 'unit_wise' : 'rate_based';
+      const bhk = String(r.bhk || '').trim().slice(0, 40);
+      const configuredSize = toFiniteNumberOrNull(r.configured_size);
+      const sizeType = asSizeTypeOrNull(r.size_type);
+      const sizeUom = asAreaUomOrNull(r.size_uom);
+      if (method === 'rate_based') {
+        const reg = toFiniteNumberOrNull(r.regular_rate);
+        const dp = toFiniteNumberOrNull(r.dp_rate);
+        const semi = toFiniteNumberOrNull(r.semi_dp_rate);
+        if (reg === null && dp === null && semi === null) continue;
+        residentialPricing.push({
+          id: r.id ? String(r.id).slice(0, 64) : uidGen('rp'),
+          config_id: r.config_id ? String(r.config_id).slice(0, 64) : null,
+          bhk,
+          configured_size: configuredSize,
+          size_type: configuredSize !== null ? sizeType || 'Carpet' : null,
+          size_uom: sizeUom,
+          pricing_method: 'rate_based',
+          regular_rate: reg,
+          dp_rate: dp,
+          semi_dp_rate: semi,
+          rate_uom: r.rate_uom === 'Per Sq. Yard' ? 'Per Sq. Yard' : 'Per Sq. Ft.',
+          unit_price_type: null,
+          total_price: null,
+        });
+      } else {
+        const total = toFiniteNumberOrNull(r.total_price);
+        if (total === null && !bhk) continue;
+        if (!bhk || configuredSize === null || configuredSize <= 0 || total === null || total <= 0) {
+          throw new Error('Unit-wise Residential Pricing rows require BHK, exact Configured Size, and Total Price (> 0).');
+        }
+        residentialPricing.push({
+          id: r.id ? String(r.id).slice(0, 64) : uidGen('rp'),
+          config_id: r.config_id ? String(r.config_id).slice(0, 64) : null,
+          bhk,
+          configured_size: configuredSize,
+          size_type: sizeType || 'Carpet',
+          size_uom: sizeUom || 'Sq. Ft.',
+          pricing_method: 'unit_wise',
+          regular_rate: null,
+          dp_rate: null,
+          semi_dp_rate: null,
+          rate_uom: null,
+          unit_price_type: r.unit_price_type === 'Box Price' ? 'Box Price' : 'Basic Price',
+          total_price: total,
+        });
+      }
+    }
+  }
+
+  if (projectType === 'Commercial' && Array.isArray(body.commercial_pricing)) {
+    for (const raw of body.commercial_pricing.slice(0, 100)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const floor = String(r.floor || '').trim().slice(0, 40);
+      const minS = toFiniteNumberOrNull(r.min_size);
+      const maxS = toFiniteNumberOrNull(r.max_size);
+      const rate = toFiniteNumberOrNull(r.rate);
+      if (!floor && minS === null && maxS === null && rate === null) continue;
+      if (!floor) throw new Error('Floor is required in Commercial Floor Pricing rows.');
+      if (minS !== null && maxS !== null && minS > maxS) {
+        throw new Error(`Min Size cannot exceed Max Size on ${floor}.`);
+      }
+      commercialPricing.push({
+        id: r.id ? String(r.id).slice(0, 64) : uidGen('cp'),
+        floor,
+        min_size: minS,
+        max_size: maxS,
+        size_type: asSizeTypeOrNull(r.size_type) || 'Carpet',
+        uom: asAreaUomOrNull(r.uom) || 'Sq. Ft.',
+        rate,
+        rate_uom: asRateUomOrNull(r.rate_uom) || 'Per Sq. Ft.',
+      });
+    }
+  }
+
+  const remarks = body.remarks ? String(body.remarks).trim().slice(0, 2000) : null;
+
+  return {
+    project_name: projectName,
+    developer_name: developerName,
+    project_land_area: projectLandArea,
+    project_land_area_uom: projectLandAreaUom,
+    project_type: projectType,
+    property_subtype: propertySubtype,
+    apartment_category: apartmentCategory,
+    project_status: projectStatus,
+    possession_date: possessionDate,
+    building_age: buildingAge,
+    rera_registered: reraRegistered,
+    rera_number: reraNumber,
+    loading_factor: loadingFactor,
+    total_towers: totalTowers,
+    total_blocks: totalBlocks,
+    total_floors: totalFloors,
+    total_units: totalUnits,
+    basement_floors: basementFloors,
+    architect_names: architectNames,
+    locality,
+    google_map_location: googleMapLocation,
+    developer_contacts: developerContacts,
+    apartment_configs: apartmentConfigs,
+    showroom_configs: showroomConfigs,
+    construction_compulsory: constructionCompulsory,
+    min_plot_area: minPlotArea,
+    max_plot_area: maxPlotArea,
+    plot_area_uom: plotAreaUom,
+    min_construction_area: minConstructionArea,
+    max_construction_area: maxConstructionArea,
+    construction_area_uom: constructionAreaUom,
+    bhk_range_min: bhkRangeMin,
+    bhk_range_max: bhkRangeMax,
+    commercial_floor_from: commercialFloorFrom,
+    commercial_floor_to: commercialFloorTo,
+    commercial_min_size: commercialMinSize,
+    commercial_max_size: commercialMaxSize,
+    commercial_size_type: commercialSizeType,
+    commercial_size_uom: commercialSizeUom,
+    residential_pricing: residentialPricing,
+    commercial_pricing: commercialPricing,
+    remarks,
+  };
+}
+
+function sanitizePropertyPayload(body: Record<string, unknown>, project: ProjectRecord) {
+  let propertySubtype: ProjectSubType = project.property_subtype;
+  if (
+    project.project_type === 'Residential' &&
+    project.property_subtype === 'Apartments' &&
+    project.apartment_category === 'Apartments with Showrooms'
+  ) {
+    const requestedSub = String(body.property_subtype || 'Apartments');
+    if (requestedSub === 'Apartments' || requestedSub === 'Showrooms') {
+      propertySubtype = requestedSub;
+    } else {
+      throw new Error('For Apartments with Showrooms projects, Unit Sub Type must be Apartments or Showrooms.');
+    }
+  }
+
+  const transactionType = String(body.transaction_type || '') as PropertyTransactionType;
+  if (transactionType !== 'Sale' && transactionType !== 'Rent') {
+    throw new Error('Transaction Type must be either Sale or Rent.');
+  }
+
+  const availabilityStatus = String(body.availability_status || '') as PropertyAvailabilityStatus;
+  if (!PROPERTY_AVAILABILITY_STATUSES.includes(availabilityStatus)) {
+    throw new Error('Availability Status must be Available, On Hold, Sold, or Rented.');
+  }
+
+  const ownershipType = String(body.ownership_type || '') as PropertyOwnershipType;
+  if (!PROPERTY_OWNERSHIP_TYPES.includes(ownershipType)) {
+    throw new Error('Ownership Type must be Owner, Broker, Developer, or Estate Manager.');
+  }
+
+  const unitNumber = String(body.unit_number || '').trim().slice(0, 60);
+  if (!unitNumber) {
+    throw new Error('Unit Number is mandatory (e.g., A-1203, Shop 12).');
+  }
+
+  const block = body.block ? String(body.block).trim().slice(0, 60) : null;
+  const floor = body.floor ? String(body.floor).trim().slice(0, 60) : null;
+  const bhkConfig = body.bhk_config ? String(body.bhk_config).trim().slice(0, 60) : null;
+  const configuredSizeId = body.configured_size_id ? String(body.configured_size_id).trim().slice(0, 128) : null;
+  const configuredSizeLabel = body.configured_size_label
+    ? String(body.configured_size_label).trim().slice(0, 160)
+    : null;
+  const configuredSizeValue = toFiniteNumberOrNull(body.configured_size_value);
+  const configuredSizeType = configuredSizeValue !== null ? asSizeTypeOrNull(body.configured_size_type) : null;
+  const configuredSizeUom = configuredSizeValue !== null ? asAreaUomOrNull(body.configured_size_uom) || 'Sq. Ft.' : null;
+
+  // Mandatory Pricing Basis (PRD Section 6.8)
+  const pricingBasis = String(body.pricing_basis || '') as PropertyPricingBasis;
+  if (pricingBasis !== 'per_area' && pricingBasis !== 'total_price') {
+    throw new Error('Select a Property Pricing Basis: Per-area price or Total Price.');
+  }
+
+  let priceRate: number | null = null;
+  let priceRateUom: InventoryRateUom | null = null;
+  let totalPrice: number | null = null;
+  if (pricingBasis === 'per_area') {
+    priceRate = toFiniteNumberOrNull(body.price_rate);
+    priceRateUom = asRateUomOrNull(body.price_rate_uom) || 'Per Sq. Ft.';
+    if (priceRate === null || priceRate <= 0) {
+      throw new Error(`Enter a valid ${transactionType === 'Rent' ? 'Rent' : 'Sale'} rate (> 0) for Per-area pricing.`);
+    }
+  } else {
+    totalPrice = toFiniteNumberOrNull(body.total_price);
+    if (totalPrice === null || totalPrice <= 0) {
+      throw new Error(`Enter a valid Total ${transactionType === 'Rent' ? 'Rent' : 'Asking'} Price (> 0).`);
+    }
+  }
+
+  // Optional Area Measurements (PRD Section 6.9)
+  const carpetArea = toFiniteNumberOrNull(body.carpet_area);
+  const carpetAreaUom = carpetArea !== null ? asAreaUomOrNull(body.carpet_area_uom) || 'Sq. Ft.' : null;
+  const builtUpArea = toFiniteNumberOrNull(body.built_up_area);
+  const builtUpAreaUom = builtUpArea !== null ? asAreaUomOrNull(body.built_up_area_uom) || 'Sq. Ft.' : null;
+  const superBuiltUpArea = toFiniteNumberOrNull(body.super_built_up_area);
+  const superBuiltUpAreaUom =
+    superBuiltUpArea !== null ? asAreaUomOrNull(body.super_built_up_area_uom) || 'Sq. Ft.' : null;
+  const plotArea = toFiniteNumberOrNull(body.plot_area);
+  const plotAreaUom = plotArea !== null ? asAreaUomOrNull(body.plot_area_uom) || 'Sq. Yard' : null;
+  const constructionArea = toFiniteNumberOrNull(body.construction_area);
+  const constructionAreaUom =
+    constructionArea !== null ? asAreaUomOrNull(body.construction_area_uom) || 'Sq. Ft.' : null;
+
+  // Conditional Furnishing (PRD Section 6.10: ONLY Residential Apartments & Commercial Offices)
+  let furnishingStatus: PropertyFurnishingStatus | null = null;
+  if (propertySubtype === 'Apartments' || propertySubtype === 'Offices') {
+    if (body.furnishing_status) {
+      const fs = String(body.furnishing_status).trim() as PropertyFurnishingStatus;
+      if (!PROPERTY_FURNISHING_OPTIONS.includes(fs)) {
+        throw new Error('Invalid Furnishing Status.');
+      }
+      furnishingStatus = fs;
+    }
+  }
+
+  // Conditional Parking (PRD Section 6.11: ALL subtypes except Weekend Homes)
+  let parkingAvailable: 'Yes' | 'No' | null = null;
+  let coveredParkingCount: number | null = null;
+  let openParkingCount: number | null = null;
+  let parkingRemarks: string | null = null;
+  if (propertySubtype !== 'Weekend Homes') {
+    if (body.parking_available === 'Yes' || body.parking_available === 'No') {
+      parkingAvailable = body.parking_available;
+    }
+    if (parkingAvailable === 'Yes') {
+      coveredParkingCount = toNonNegIntOrNull(body.covered_parking_count);
+      openParkingCount = toNonNegIntOrNull(body.open_parking_count);
+    }
+    parkingRemarks = body.parking_remarks ? String(body.parking_remarks).trim().slice(0, 300) : null;
+  }
+
+  // Conditional Commercial Layout (PRD Section 6.12: Offices & Corporate Houses ONLY)
+  const showCommercialLayout = propertySubtype === 'Offices' || propertySubtype === 'Corporate Houses';
+  const directorCabins = showCommercialLayout ? toNonNegIntOrNull(body.director_cabins) : null;
+  const smallCabins = showCommercialLayout ? toNonNegIntOrNull(body.small_cabins) : null;
+  const workstations = showCommercialLayout ? toNonNegIntOrNull(body.workstations) : null;
+  const conferenceRooms = showCommercialLayout ? toNonNegIntOrNull(body.conference_rooms) : null;
+  const washrooms = showCommercialLayout ? toNonNegIntOrNull(body.washrooms) : null;
+  const pantries = showCommercialLayout ? toNonNegIntOrNull(body.pantries) : null;
+  const receptionAreas = showCommercialLayout ? toNonNegIntOrNull(body.reception_areas) : null;
+
+  // Repeatable Contacts (PRD Section 6.7 — at least 1 contact required per rules)
+  const contacts: PropertyContact[] = [];
+  if (Array.isArray(body.contacts)) {
+    for (const raw of body.contacts.slice(0, 20)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const contactName = String(r.contact_name || '').trim().slice(0, 120);
+      const mobile = String(r.mobile_number || '').trim();
+      const alt = r.alternate_number ? String(r.alternate_number).trim() : null;
+      const email = r.email ? String(r.email).trim().slice(0, 200) : null;
+      const remarks = r.remarks ? String(r.remarks).trim().slice(0, 300) : null;
+      if (!contactName && !mobile) continue;
+      if (!mobile || !isValidIndianMobile(mobile)) {
+        throw new Error(
+          `Contact "${contactName || 'Unnamed'}" must have a valid 10-digit Indian mobile starting with 6-9.`
+        );
+      }
+      if (alt && !isValidIndianMobile(alt)) {
+        throw new Error(`Alternate mobile for "${contactName || mobile}" must be a valid 10-digit Indian mobile.`);
+      }
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new Error(`Invalid email format for contact "${contactName || mobile}".`);
+      }
+      contacts.push({
+        id: r.id ? String(r.id).slice(0, 64) : uidGen('pc'),
+        contact_name: contactName || ownershipType,
+        mobile_number: mobile,
+        alternate_number: alt,
+        email,
+        remarks,
+      });
+    }
+  }
+  if (contacts.length === 0) {
+    throw new Error('At least one Property Contact with a valid 10-digit Mobile Number is mandatory.');
+  }
+
+  const description = body.description ? String(body.description).trim().slice(0, 2000) : null;
+
+  return {
+    project_id: project.id,
+    project_code: project.project_code,
+    project_name: project.project_name,
+    project_type: project.project_type,
+    property_subtype: propertySubtype,
+    locality: project.locality,
+    transaction_type: transactionType,
+    availability_status: availabilityStatus,
+    ownership_type: ownershipType,
+    block,
+    floor,
+    unit_number: unitNumber,
+    bhk_config: bhkConfig,
+    configured_size_id: configuredSizeId,
+    configured_size_label: configuredSizeLabel,
+    configured_size_value: configuredSizeValue,
+    configured_size_type: configuredSizeType,
+    configured_size_uom: configuredSizeUom,
+    pricing_basis: pricingBasis,
+    price_rate: priceRate,
+    price_rate_uom: priceRateUom,
+    total_price: totalPrice,
+    carpet_area: carpetArea,
+    carpet_area_uom: carpetAreaUom,
+    built_up_area: builtUpArea,
+    built_up_area_uom: builtUpAreaUom,
+    super_built_up_area: superBuiltUpArea,
+    super_built_up_area_uom: superBuiltUpAreaUom,
+    plot_area: plotArea,
+    plot_area_uom: plotAreaUom,
+    construction_area: constructionArea,
+    construction_area_uom: constructionAreaUom,
+    furnishing_status: furnishingStatus,
+    parking_available: parkingAvailable,
+    covered_parking_count: coveredParkingCount,
+    open_parking_count: openParkingCount,
+    parking_remarks: parkingRemarks,
+    director_cabins: directorCabins,
+    small_cabins: smallCabins,
+    workstations,
+    conference_rooms: conferenceRooms,
+    washrooms,
+    pantries,
+    reception_areas: receptionAreas,
+    contacts,
+    description,
+  };
+}
+
+interface IncomingImageInput {
+  id?: string;
+  data_url: string;
+  caption?: string | null;
+}
+
+function parseIncomingImages(raw: unknown): IncomingImageInput[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((item) => ({
+      id: item.id ? String(item.id).slice(0, 64) : undefined,
+      data_url: String(item.data_url || ''),
+      caption: item.caption ? String(item.caption).trim().slice(0, 200) : null,
+    }))
+    .filter((img) => img.data_url.length >= 10 && img.data_url.length <= 350000)
+    .slice(0, 50);
+}
+
+async function fetchEntityImages(collectionName: 'projects' | 'properties', parentId: string): Promise<InventoryImageRecord[]> {
+  try {
+    const snap = await withFirestoreRetry(() =>
+      getDocs(collection(db, collectionName, parentId, 'images'))
+    );
+    return snap.docs
+      .map((d) => mapInventoryImageDoc(d.id, d.data() as Record<string, unknown>))
+      .sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `${collectionName}/${parentId}/images`);
+  }
+}
+
+export async function handleInventoryRequest<T = unknown>(
+  path: string,
+  params: URLSearchParams,
+  method: string,
+  body: Record<string, unknown>,
+  user: UserProfile
+): Promise<{ handled: boolean; data?: T }> {
+  const userUid = auth.currentUser?.uid || user.uid || user.id;
+  const actorName = (user.full_name || user.email || 'User').trim().slice(0, 120);
+
+  // ==================== PROJECTS ====================
+  if (path === '/api/projects' && method === 'GET') {
+    const [projectsAll, propertiesAll] = await Promise.all([fetchActiveProjects(), fetchActiveProperties()]);
+    const propertyCounts: Record<string, number> = {};
+    for (const prop of propertiesAll) {
+      propertyCounts[prop.project_id] = (propertyCounts[prop.project_id] || 0) + 1;
+    }
+
+    const search = (params.get('search') || '').trim().toLowerCase();
+    const projectType = params.get('project_type') || '';
+    const subtype = params.get('property_subtype') || '';
+    const status = params.get('project_status') || '';
+    const locality = params.get('locality') || '';
+
+    const filtered = projectsAll.filter((p) => {
+      if (projectType && p.project_type !== projectType) return false;
+      if (subtype && p.property_subtype !== subtype) return false;
+      if (status && p.project_status !== status) return false;
+      if (locality && p.locality !== locality) return false;
+      if (search) {
+        const hay = `${p.project_code} ${p.project_name} ${p.developer_name} ${p.locality} ${p.rera_number || ''}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    return { handled: true, data: { projects: filtered, propertyCounts } as T };
+  }
+
+  if (path === '/api/projects' && method === 'POST') {
+    await ensureFirestoreOnline();
+    const clean = sanitizeProjectPayload(body);
+    const existingProjects = await fetchActiveProjects();
+    if (
+      existingProjects.some(
+        (p) => p.project_name.trim().toLowerCase() === clean.project_name.trim().toLowerCase()
+      )
+    ) {
+      throw new Error(`A project named "${clean.project_name}" already exists in Project Master.`);
+    }
+
+    const imagesInput = parseIncomingImages(body.images);
+    const coverImageUrl =
+      imagesInput.length > 0 ? await createThumbnailDataUrl(imagesInput[0].data_url).catch(() => null) : null;
+
+    const projectCode = await allocateSequenceCode('PRJ');
+    const projectId = projectCode.replace('-', '_');
+
+    try {
+      await withFirestoreRetry(() =>
+        setDoc(doc(db, 'projects', projectId), {
+          id: projectId,
+          project_code: projectCode,
+          ...clean,
+          image_count: imagesInput.length,
+          cover_image_url: coverImageUrl,
+          created_by: userUid,
+          created_by_name: actorName,
+          is_deleted: false,
+          deleted_at: null,
+          deleted_by: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `projects/${projectId}`);
+    }
+
+    for (let i = 0; i < imagesInput.length; i++) {
+      const imgId = uidGen('pimg');
+      try {
+        await withFirestoreRetry(() =>
+          setDoc(doc(db, 'projects', projectId, 'images', imgId), {
+            id: imgId,
+            parent_id: projectId,
+            data_url: imagesInput[i].data_url,
+            caption: imagesInput[i].caption,
+            sort_order: i,
+            uploaded_by: userUid,
+            createdAt: serverTimestamp(),
+          })
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `projects/${projectId}/images/${imgId}`);
+      }
+    }
+
+    await writeInventoryAudit({
+      entityType: 'project',
+      entityId: projectId,
+      actionType: 'Created',
+      fieldName: 'project_name',
+      newValue: `${projectCode} · ${clean.project_name}`,
+      user,
+    });
+
+    const freshSnap = await withFirestoreRetry(() => getDoc(doc(db, 'projects', projectId)));
+    return {
+      handled: true,
+      data: { project: mapProjectDoc(projectId, freshSnap.data() as Record<string, unknown>) } as T,
+    };
+  }
+
+  if (path.startsWith('/api/projects/')) {
+    const projectId = path.split('/')[3];
+    if (!projectId) throw new Error('Invalid project ID.');
+
+    if (method === 'GET') {
+      const [projSnap, images, propertiesAll] = await Promise.all([
+        withFirestoreRetry(() => getDoc(doc(db, 'projects', projectId))),
+        fetchEntityImages('projects', projectId),
+        fetchActiveProperties(),
+      ]);
+      if (!projSnap.exists()) throw new Error('Project not found.');
+      const project = mapProjectDoc(projSnap.id, projSnap.data() as Record<string, unknown>);
+      if (project.is_deleted === 1) throw new Error('Project has been deleted.');
+      const linkedProperties = propertiesAll.filter((p) => p.project_id === projectId);
+      return {
+        handled: true,
+        data: { project, images, properties: linkedProperties } as T,
+      };
+    }
+
+    if (method === 'PATCH') {
+      await ensureFirestoreOnline();
+      const projRef = doc(db, 'projects', projectId);
+      const projSnap = await withFirestoreRetry(() => getDoc(projRef));
+      if (!projSnap.exists()) throw new Error('Project not found.');
+      const current = mapProjectDoc(projSnap.id, projSnap.data() as Record<string, unknown>);
+      if (current.is_deleted === 1) throw new Error('Deleted projects cannot be edited.');
+
+      const clean = sanitizeProjectPayload(body);
+      const existingProjects = await fetchActiveProjects();
+      if (
+        existingProjects.some(
+          (p) =>
+            p.id !== projectId &&
+            p.project_name.trim().toLowerCase() === clean.project_name.trim().toLowerCase()
+        )
+      ) {
+        throw new Error(`Another project named "${clean.project_name}" already exists.`);
+      }
+
+      const removedImageIds = Array.isArray(body.removed_image_ids)
+        ? body.removed_image_ids.map((x) => String(x)).filter(Boolean)
+        : [];
+      const newImages = parseIncomingImages(body.new_images);
+
+      for (const remId of removedImageIds) {
+        await deleteDoc(doc(db, 'projects', projectId, 'images', remId)).catch(() => {});
+      }
+
+      const existingRemaining = (await fetchEntityImages('projects', projectId)).filter(
+        (img) => !removedImageIds.includes(img.id)
+      );
+      const baseSort = existingRemaining.reduce((mx, img) => Math.max(mx, img.sort_order + 1), 0);
+
+      for (let i = 0; i < newImages.length; i++) {
+        const imgId = uidGen('pimg');
+        await withFirestoreRetry(() =>
+          setDoc(doc(db, 'projects', projectId, 'images', imgId), {
+            id: imgId,
+            parent_id: projectId,
+            data_url: newImages[i].data_url,
+            caption: newImages[i].caption,
+            sort_order: baseSort + i,
+            uploaded_by: userUid,
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+
+      const allFinalImages = await fetchEntityImages('projects', projectId);
+      const coverImageUrl =
+        allFinalImages.length > 0
+          ? await createThumbnailDataUrl(allFinalImages[0].data_url).catch(() => current.cover_image_url)
+          : null;
+
+      try {
+        await withFirestoreRetry(() =>
+          updateDoc(projRef, {
+            ...clean,
+            image_count: Math.min(50, allFinalImages.length),
+            cover_image_url: coverImageUrl,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `projects/${projectId}`);
+      }
+
+      // Sync project_name / locality / project_type onto linked properties if changed
+      if (
+        clean.project_name !== current.project_name ||
+        clean.locality !== current.locality ||
+        clean.project_type !== current.project_type
+      ) {
+        const linked = (await fetchActiveProperties()).filter((pr) => pr.project_id === projectId);
+        if (linked.length > 0) {
+          const b = writeBatch(db);
+          for (const pr of linked.slice(0, 450)) {
+            b.update(doc(db, 'properties', pr.id), {
+              project_name: clean.project_name,
+              locality: clean.locality,
+              project_type: clean.project_type,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          await b.commit().catch(() => {});
+        }
+      }
+
+      await writeInventoryAudit({
+        entityType: 'project',
+        entityId: projectId,
+        actionType: 'Updated',
+        fieldName: 'project_name',
+        previousValue: current.project_name,
+        newValue: clean.project_name,
+        user,
+      });
+
+      const updatedSnap = await withFirestoreRetry(() => getDoc(projRef));
+      return {
+        handled: true,
+        data: {
+          project: mapProjectDoc(projectId, updatedSnap.data() as Record<string, unknown>),
+          images: allFinalImages,
+        } as T,
+      };
+    }
+
+    if (method === 'DELETE') {
+      if (user.role !== 'super_admin') throw new Error('Only Super Admin can delete a project.');
+      const projRef = doc(db, 'projects', projectId);
+      const projSnap = await withFirestoreRetry(() => getDoc(projRef));
+      if (!projSnap.exists()) throw new Error('Project not found.');
+      const current = mapProjectDoc(projSnap.id, projSnap.data() as Record<string, unknown>);
+
+      const linked = (await fetchActiveProperties()).filter((pr) => pr.project_id === projectId);
+      if (linked.length > 0) {
+        throw new Error(
+          `Cannot delete "${current.project_name}" because ${linked.length} active property unit(s) are linked to it.`
+        );
+      }
+
+      await withFirestoreRetry(() =>
+        updateDoc(projRef, {
+          is_deleted: true,
+          deleted_at: new Date().toISOString(),
+          deleted_by: userUid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      await writeInventoryAudit({
+        entityType: 'project',
+        entityId: projectId,
+        actionType: 'Deleted',
+        fieldName: 'project_code',
+        previousValue: `${current.project_code} · ${current.project_name}`,
+        user,
+      });
+
+      return { handled: true, data: { ok: true } as T };
+    }
+  }
+
+  // ==================== PROPERTIES ====================
+  if (path === '/api/properties' && method === 'GET') {
+    const propertiesAll = await fetchActiveProperties();
+    const search = (params.get('search') || '').trim().toLowerCase();
+    const projectId = params.get('project_id') || '';
+    const projectType = params.get('project_type') || '';
+    const subtype = params.get('property_subtype') || '';
+    const txType = params.get('transaction_type') || '';
+    const status = params.get('availability_status') || '';
+    const ownership = params.get('ownership_type') || '';
+    const locality = params.get('locality') || '';
+
+    const filtered = propertiesAll.filter((p) => {
+      if (projectId && p.project_id !== projectId) return false;
+      if (projectType && p.project_type !== projectType) return false;
+      if (subtype && p.property_subtype !== subtype) return false;
+      if (txType && p.transaction_type !== txType) return false;
+      if (status && p.availability_status !== status) return false;
+      if (ownership && p.ownership_type !== ownership) return false;
+      if (locality && p.locality !== locality) return false;
+      if (search) {
+        const contactStr = p.contacts.map((c) => `${c.contact_name} ${c.mobile_number}`).join(' ');
+        const hay = `${p.property_code} ${p.project_code} ${p.project_name} ${p.unit_number} ${p.block || ''} ${p.locality} ${p.bhk_config || ''} ${contactStr}`.toLowerCase();
+        if (!hay.includes(search)) return false;
+      }
+      return true;
+    });
+
+    return { handled: true, data: { properties: filtered } as T };
+  }
+
+  if (path === '/api/properties' && method === 'POST') {
+    await ensureFirestoreOnline();
+    const projectId = String(body.project_id || '').trim();
+    if (!projectId) {
+      throw new Error('Mandatory Project Master selection is required before saving a property.');
+    }
+    const projSnap = await withFirestoreRetry(() => getDoc(doc(db, 'projects', projectId)));
+    if (!projSnap.exists()) {
+      throw new Error('Selected Project Master record does not exist.');
+    }
+    const project = mapProjectDoc(projSnap.id, projSnap.data() as Record<string, unknown>);
+    if (project.is_deleted === 1) {
+      throw new Error('Cannot link a property to a deleted project.');
+    }
+
+    const clean = sanitizePropertyPayload(body, project);
+    const imagesInput = parseIncomingImages(body.images);
+    const coverImageUrl =
+      imagesInput.length > 0 ? await createThumbnailDataUrl(imagesInput[0].data_url).catch(() => null) : null;
+
+    const propertyCode = await allocateSequenceCode('PRP');
+    const propertyId = propertyCode.replace('-', '_');
+
+    try {
+      await withFirestoreRetry(() =>
+        setDoc(doc(db, 'properties', propertyId), {
+          id: propertyId,
+          property_code: propertyCode,
+          ...clean,
+          image_count: imagesInput.length,
+          cover_image_url: coverImageUrl,
+          created_by: userUid,
+          created_by_name: actorName,
+          is_deleted: false,
+          deleted_at: null,
+          deleted_by: null,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `properties/${propertyId}`);
+    }
+
+    for (let i = 0; i < imagesInput.length; i++) {
+      const imgId = uidGen('uimg');
+      try {
+        await withFirestoreRetry(() =>
+          setDoc(doc(db, 'properties', propertyId, 'images', imgId), {
+            id: imgId,
+            parent_id: propertyId,
+            data_url: imagesInput[i].data_url,
+            caption: imagesInput[i].caption,
+            sort_order: i,
+            uploaded_by: userUid,
+            createdAt: serverTimestamp(),
+          })
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `properties/${propertyId}/images/${imgId}`);
+      }
+    }
+
+    await writeInventoryAudit({
+      entityType: 'property',
+      entityId: propertyId,
+      actionType: 'Created',
+      fieldName: 'property_code',
+      newValue: `${propertyCode} · ${project.project_name} (${clean.unit_number} · ${clean.transaction_type})`,
+      user,
+    });
+
+    const freshSnap = await withFirestoreRetry(() => getDoc(doc(db, 'properties', propertyId)));
+    return {
+      handled: true,
+      data: { property: mapPropertyDoc(propertyId, freshSnap.data() as Record<string, unknown>) } as T,
+    };
+  }
+
+  if (path.startsWith('/api/properties/')) {
+    const propertyId = path.split('/')[3];
+    if (!propertyId) throw new Error('Invalid property ID.');
+
+    if (method === 'GET') {
+      const propSnap = await withFirestoreRetry(() => getDoc(doc(db, 'properties', propertyId)));
+      if (!propSnap.exists()) throw new Error('Property not found.');
+      const property = mapPropertyDoc(propSnap.id, propSnap.data() as Record<string, unknown>);
+      if (property.is_deleted === 1) throw new Error('Property has been deleted.');
+
+      const [images, projSnap] = await Promise.all([
+        fetchEntityImages('properties', propertyId),
+        withFirestoreRetry(() => getDoc(doc(db, 'projects', property.project_id))),
+      ]);
+      const project = projSnap.exists()
+        ? mapProjectDoc(projSnap.id, projSnap.data() as Record<string, unknown>)
+        : null;
+
+      return {
+        handled: true,
+        data: { property, images, project } as T,
+      };
+    }
+
+    if (method === 'PATCH') {
+      await ensureFirestoreOnline();
+      const propRef = doc(db, 'properties', propertyId);
+      const propSnap = await withFirestoreRetry(() => getDoc(propRef));
+      if (!propSnap.exists()) throw new Error('Property not found.');
+      const current = mapPropertyDoc(propSnap.id, propSnap.data() as Record<string, unknown>);
+      if (current.is_deleted === 1) throw new Error('Deleted properties cannot be edited.');
+
+      // Quick availability status update path
+      if (body.quick_status_only === true) {
+        const nextStatus = String(body.availability_status || '') as PropertyAvailabilityStatus;
+        if (!PROPERTY_AVAILABILITY_STATUSES.includes(nextStatus)) {
+          throw new Error('Availability Status must be Available, On Hold, Sold, or Rented.');
+        }
+        await withFirestoreRetry(() =>
+          updateDoc(propRef, {
+            availability_status: nextStatus,
+            updatedAt: serverTimestamp(),
+          })
+        );
+        await writeInventoryAudit({
+          entityType: 'property',
+          entityId: propertyId,
+          actionType: 'Status Changed',
+          fieldName: 'availability_status',
+          previousValue: current.availability_status,
+          newValue: nextStatus,
+          user,
+        });
+        const freshSnap = await withFirestoreRetry(() => getDoc(propRef));
+        return {
+          handled: true,
+          data: { property: mapPropertyDoc(propertyId, freshSnap.data() as Record<string, unknown>) } as T,
+        };
+      }
+
+      const projectId = String(body.project_id || current.project_id).trim();
+      const projSnap = await withFirestoreRetry(() => getDoc(doc(db, 'projects', projectId)));
+      if (!projSnap.exists()) throw new Error('Selected Project Master record does not exist.');
+      const project = mapProjectDoc(projSnap.id, projSnap.data() as Record<string, unknown>);
+      if (project.is_deleted === 1) throw new Error('Selected Project Master record is deleted.');
+
+      const clean = sanitizePropertyPayload(body, project);
+      const removedImageIds = Array.isArray(body.removed_image_ids)
+        ? body.removed_image_ids.map((x) => String(x)).filter(Boolean)
+        : [];
+      const newImages = parseIncomingImages(body.new_images);
+
+      for (const remId of removedImageIds) {
+        await deleteDoc(doc(db, 'properties', propertyId, 'images', remId)).catch(() => {});
+      }
+
+      const existingRemaining = (await fetchEntityImages('properties', propertyId)).filter(
+        (img) => !removedImageIds.includes(img.id)
+      );
+      const baseSort = existingRemaining.reduce((mx, img) => Math.max(mx, img.sort_order + 1), 0);
+
+      for (let i = 0; i < newImages.length; i++) {
+        const imgId = uidGen('uimg');
+        await withFirestoreRetry(() =>
+          setDoc(doc(db, 'properties', propertyId, 'images', imgId), {
+            id: imgId,
+            parent_id: propertyId,
+            data_url: newImages[i].data_url,
+            caption: newImages[i].caption,
+            sort_order: baseSort + i,
+            uploaded_by: userUid,
+            createdAt: serverTimestamp(),
+          })
+        );
+      }
+
+      const allFinalImages = await fetchEntityImages('properties', propertyId);
+      const coverImageUrl =
+        allFinalImages.length > 0
+          ? await createThumbnailDataUrl(allFinalImages[0].data_url).catch(() => current.cover_image_url)
+          : null;
+
+      try {
+        await withFirestoreRetry(() =>
+          updateDoc(propRef, {
+            ...clean,
+            image_count: Math.min(50, allFinalImages.length),
+            cover_image_url: coverImageUrl,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
+      }
+
+      await writeInventoryAudit({
+        entityType: 'property',
+        entityId: propertyId,
+        actionType: 'Updated',
+        fieldName: 'unit_number',
+        previousValue: `${current.property_code} · ${current.unit_number}`,
+        newValue: `${current.property_code} · ${clean.unit_number} (${clean.transaction_type} · ${clean.availability_status})`,
+        user,
+      });
+
+      const updatedSnap = await withFirestoreRetry(() => getDoc(propRef));
+      return {
+        handled: true,
+        data: {
+          property: mapPropertyDoc(propertyId, updatedSnap.data() as Record<string, unknown>),
+          images: allFinalImages,
+        } as T,
+      };
+    }
+
+    if (method === 'DELETE') {
+      if (user.role !== 'super_admin') throw new Error('Only Super Admin can delete a property.');
+      const propRef = doc(db, 'properties', propertyId);
+      const propSnap = await withFirestoreRetry(() => getDoc(propRef));
+      if (!propSnap.exists()) throw new Error('Property not found.');
+      const current = mapPropertyDoc(propSnap.id, propSnap.data() as Record<string, unknown>);
+
+      await withFirestoreRetry(() =>
+        updateDoc(propRef, {
+          is_deleted: true,
+          deleted_at: new Date().toISOString(),
+          deleted_by: userUid,
+          updatedAt: serverTimestamp(),
+        })
+      );
+
+      await writeInventoryAudit({
+        entityType: 'property',
+        entityId: propertyId,
+        actionType: 'Deleted',
+        fieldName: 'property_code',
+        previousValue: `${current.property_code} · ${current.project_name} (${current.unit_number})`,
+        user,
+      });
+
+      return { handled: true, data: { ok: true } as T };
+    }
+  }
+
+  return { handled: false };
+}

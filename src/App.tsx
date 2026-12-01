@@ -3,10 +3,12 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import {
   BarChart3,
   Bell,
+  Building2,
   Calendar,
   Database,
   FileSpreadsheet,
   History,
+  Home,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -35,15 +37,28 @@ import { LeadDetailView } from './components/LeadDetailView.tsx';
 import { LeadFormModal } from './components/LeadFormModal.tsx';
 import { LeadsView } from './components/LeadsView.tsx';
 import { OnlineOnlyBanner, PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { ProjectDetailView } from './components/ProjectDetailView.tsx';
+import { ProjectsView } from './components/ProjectsView.tsx';
+import { PropertiesView } from './components/PropertiesView.tsx';
+import { PropertyDetailView } from './components/PropertyDetailView.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
 import { apiFetch, formatDateTime, setCurrentCrmUser, setOnUnauthorized } from './lib/api.ts';
 import { mapUserDoc, resolveFirebaseSession, signOutFirebase } from './lib/crmAuth.ts';
 import { auth, db } from './lib/firebase.ts';
-import type { CompanySettings, MasterItem, NotificationItem, ThemeMode, UserProfile } from './types.ts';
+import type {
+  CompanySettings,
+  MasterItem,
+  NotificationItem,
+  ProjectRecord,
+  ThemeMode,
+  UserProfile,
+} from './types.ts';
 
 type NavSection =
   | 'dashboard'
   | 'leads'
+  | 'projects'
+  | 'properties'
   | 'calendar'
   | 'reports'
   | 'import'
@@ -78,16 +93,27 @@ export default function App() {
   // Navigation & UI State
   const [activeNav, setActiveNav] = useState<NavSection>('dashboard');
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
+  const [preselectedProjectForProperty, setPreselectedProjectForProperty] = useState<ProjectRecord | null>(null);
   const [leadReturnNav, setLeadReturnNav] = useState<NavSection>('leads');
   const [initialReportKey, setInitialReportKey] = useState<string | undefined>(undefined);
   const [showCreateLead, setShowCreateLead] = useState(false);
   const [showNotifPanel, setShowNotifPanel] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   const inactivityTimerRef = useRef<number | null>(null);
   const activeUserRef = useRef<UserProfile | null>(null);
   activeUserRef.current = user;
+
+  // Listen for Google Maps Demo Key quota / auth events
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   // Sync dark mode class on <html>
   useEffect(() => {
@@ -105,6 +131,8 @@ export default function App() {
     setUser(null);
     setBootstrapFirebaseUser(null);
     setSelectedLeadId(null);
+    setSelectedProjectId(null);
+    setSelectedPropertyId(null);
     setActiveNav('dashboard');
     if (notice) setSessionNotice(notice);
   }, []);
@@ -115,6 +143,8 @@ export default function App() {
       setUser(null);
       setBootstrapFirebaseUser(null);
       setSelectedLeadId(null);
+      setSelectedProjectId(null);
+      setSelectedPropertyId(null);
       setSessionNotice(reason || 'Session expired due to inactivity. Please log in again.');
     });
   }, []);
@@ -266,8 +296,35 @@ export default function App() {
       setLeadReturnNav(fromNav);
     }
     setSelectedLeadId(leadId);
+    setSelectedProjectId(null);
+    setSelectedPropertyId(null);
     setActiveNav('leads');
     setShowNotifPanel(false);
+    setMobileMenuOpen(false);
+  };
+
+  const openProject = (projectId: string) => {
+    setSelectedLeadId(null);
+    setSelectedPropertyId(null);
+    setSelectedProjectId(projectId);
+    setActiveNav('projects');
+    setMobileMenuOpen(false);
+  };
+
+  const openProperty = (propertyId: string) => {
+    setSelectedLeadId(null);
+    setSelectedProjectId(null);
+    setSelectedPropertyId(propertyId);
+    setActiveNav('properties');
+    setMobileMenuOpen(false);
+  };
+
+  const openAddPropertyForProject = (project: ProjectRecord) => {
+    setSelectedLeadId(null);
+    setSelectedProjectId(null);
+    setSelectedPropertyId(null);
+    setPreselectedProjectForProperty(project);
+    setActiveNav('properties');
     setMobileMenuOpen(false);
   };
 
@@ -329,6 +386,8 @@ export default function App() {
   const navItems: Array<{ key: NavSection; label: string; icon: React.ReactNode; adminOnly?: boolean }> = [
     { key: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
     { key: 'leads', label: 'Leads', icon: <Users className="h-4 w-4" /> },
+    { key: 'projects', label: 'Projects', icon: <Building2 className="h-4 w-4" /> },
+    { key: 'properties', label: 'Properties', icon: <Home className="h-4 w-4" /> },
     { key: 'calendar', label: 'Calendar', icon: <Calendar className="h-4 w-4" /> },
     { key: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },
     { key: 'import', label: 'Excel Import', icon: <FileSpreadsheet className="h-4 w-4" />, adminOnly: true },
@@ -344,12 +403,18 @@ export default function App() {
   const navigateTo = (section: NavSection) => {
     setActiveNav(section);
     setSelectedLeadId(null);
+    setSelectedProjectId(null);
+    setSelectedPropertyId(null);
     setMobileMenuOpen(false);
     if (section !== 'reports') setInitialReportKey(undefined);
   };
 
   const currentTitle = selectedLeadId
     ? 'Lead Details'
+    : selectedProjectId
+    ? 'Project Details'
+    : selectedPropertyId
+    ? 'Property Details'
     : visibleNav.find((n) => n.key === activeNav)?.label || 'Dashboard';
 
   return (
@@ -456,6 +521,28 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
+        {gmpQuotaExceeded && (
+          <div className="sticky top-0 z-50 flex items-center justify-between gap-3 bg-amber-500 px-4 py-2 text-xs font-medium text-amber-950 shadow-sm">
+            <span>
+              The free Google Maps trial quota has been reached for this preview. Add your own billing-enabled Google Maps API key to continue uninterrupted:{' '}
+              <a
+                href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-bold"
+              >
+                Learn how to add your key
+              </a>
+            </span>
+            <button
+              type="button"
+              onClick={() => setGmpQuotaExceeded(false)}
+              className="rounded px-2 py-0.5 font-semibold hover:bg-amber-600/20"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {/* Top Bar */}
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-[#E2E8F0] bg-white/95 backdrop-blur px-4 sm:px-6 dark:border-[#1E3349] dark:bg-[#121E2C]/95">
           <div className="flex items-center gap-3 min-w-0">
@@ -612,6 +699,65 @@ export default function App() {
                 setActiveNav(leadReturnNav);
               }}
               onOpenLead={openLead}
+              onMutated={() => {
+                setRefreshSignal((s) => s + 1);
+                loadWorkspaceMeta();
+              }}
+            />
+          )}
+
+          {activeNav === 'projects' && !selectedProjectId && (
+            <ProjectsView
+              masters={masters}
+              onOpenProject={openProject}
+              onAddPropertyForProject={openAddPropertyForProject}
+              refreshSignal={refreshSignal}
+              onMutated={() => {
+                setRefreshSignal((s) => s + 1);
+                loadWorkspaceMeta();
+              }}
+            />
+          )}
+
+          {activeNav === 'projects' && selectedProjectId && (
+            <ProjectDetailView
+              projectId={selectedProjectId}
+              user={user}
+              masters={masters}
+              onBack={() => setSelectedProjectId(null)}
+              onOpenProperty={openProperty}
+              onAddPropertyForProject={openAddPropertyForProject}
+              onMutated={() => {
+                setRefreshSignal((s) => s + 1);
+                loadWorkspaceMeta();
+              }}
+            />
+          )}
+
+          {activeNav === 'properties' && !selectedPropertyId && (
+            <PropertiesView
+              masters={masters}
+              onOpenProperty={openProperty}
+              onOpenProject={openProject}
+              onCreateProjectShortcut={() => navigateTo('projects')}
+              preselectedProjectForCreate={preselectedProjectForProperty}
+              onClearPreselectedProject={() => setPreselectedProjectForProperty(null)}
+              refreshSignal={refreshSignal}
+              onMutated={() => {
+                setRefreshSignal((s) => s + 1);
+                loadWorkspaceMeta();
+              }}
+            />
+          )}
+
+          {activeNav === 'properties' && selectedPropertyId && (
+            <PropertyDetailView
+              propertyId={selectedPropertyId}
+              user={user}
+              masters={masters}
+              onBack={() => setSelectedPropertyId(null)}
+              onOpenProject={openProject}
+              onOpenProperty={openProperty}
               onMutated={() => {
                 setRefreshSignal((s) => s + 1);
                 loadWorkspaceMeta();

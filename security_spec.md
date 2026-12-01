@@ -22,3 +22,4 @@
 10. **Audit Log Tampering**: Any user (including Super Admin) attempts to `update` or `delete` `/auditLogs/{logId}`.
 11. **ID Poisoning / Resource Exhaustion**: Write document with 500-char ID or 50-item `localities` array or >2000-char remarks.
 12. **Client Timestamp Forgery**: Create or update a document with a backdated `createdAt` or `updatedAt != request.time`.
+13. **Project & Property Integrity**: Every `/properties/{propertyId}` document must reference an existing `/projects/{projectId}` document (`exists(...)`). Active users may read non-deleted projects/properties and create/edit active records; only Super Admins may soft-delete projects or properties. Project images and property images remain strictly isolated in their respective subcollections.
