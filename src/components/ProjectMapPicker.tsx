@@ -82,8 +82,16 @@ const PlacesAutocompleteBox: React.FC<AutocompleteBoxProps> = ({ onPlacePicked }
           },
           place.viewport
         );
-      } catch {
-        // Ignore transient place fetch error
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          msg.includes('429') ||
+          msg.includes('RESOURCE_EXHAUSTED') ||
+          msg.includes('OVER_QUERY_LIMIT') ||
+          msg.includes('Quota')
+        ) {
+          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+        }
       }
     };
 
