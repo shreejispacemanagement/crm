@@ -36,9 +36,27 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    app.use(express.static(distDir));
+    app.use((req, res, next) => {
+      if (req.path === '/sw.js' || req.path === '/registerSW.js') {
+        res.setHeader('Cache-Control', 'no-store');
+      }
+      next();
+    });
+    app.use(express.static(distDir, { index: false }));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      const htmlPath = path.join(distDir, 'index.html');
+      let html = fs.readFileSync(htmlPath, 'utf8');
+      const googleMapsApiKey = (
+        process.env.VITE_GOOGLE_MAPS_API_KEY ||
+        process.env.GOOGLE_MAPS_API_KEY ||
+        ''
+      ).trim();
+      const serialized = JSON.stringify({ googleMapsApiKey }).replace(/</g, '\\u003c');
+      const injection = `<script>window.__SSM_PUBLIC_CONFIG__=${serialized};</script>`;
+      html = html.replace('</head>', `${injection}</head>`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(html);
     });
   }
 

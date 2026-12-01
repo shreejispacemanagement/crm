@@ -263,34 +263,49 @@ interface ProjectMapPickerProps {
 
 let cachedRuntimeMapsApiKey: string | null = MAPS_API_KEY || null;
 
+function getInitialMapsApiKey(): string {
+  if (cachedRuntimeMapsApiKey) return cachedRuntimeMapsApiKey;
+  if (typeof window !== 'undefined') {
+    const winCfg = (window as Window & { __SSM_PUBLIC_CONFIG__?: { googleMapsApiKey?: unknown } })
+      .__SSM_PUBLIC_CONFIG__;
+    if (typeof winCfg?.googleMapsApiKey === 'string' && winCfg.googleMapsApiKey.trim()) {
+      cachedRuntimeMapsApiKey = winCfg.googleMapsApiKey.trim();
+      return cachedRuntimeMapsApiKey;
+    }
+  }
+  return '';
+}
+
 export const ProjectMapPicker: React.FC<ProjectMapPickerProps> = ({
   value,
   onChange,
   readonly = false,
   heightClass = 'h-72',
 }) => {
-  const [apiKey, setApiKey] = useState<string>(() => cachedRuntimeMapsApiKey || '');
-  const [loadingConfig, setLoadingConfig] = useState<boolean>(() => cachedRuntimeMapsApiKey === null);
+  const [apiKey, setApiKey] = useState<string>(() => getInitialMapsApiKey());
+  const [loadingConfig, setLoadingConfig] = useState<boolean>(() => !getInitialMapsApiKey());
 
   useEffect(() => {
-    if (cachedRuntimeMapsApiKey !== null) {
-      setApiKey(cachedRuntimeMapsApiKey);
+    const existing = getInitialMapsApiKey();
+    if (existing) {
+      setApiKey(existing);
       setLoadingConfig(false);
       return;
     }
 
     let cancelled = false;
-    fetch('/api/public-config', { cache: 'no-store' })
+    fetch('./api/public-config', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : { googleMapsApiKey: '' }))
       .then((data: { googleMapsApiKey?: unknown }) => {
         if (cancelled) return;
         const resolved = typeof data?.googleMapsApiKey === 'string' ? data.googleMapsApiKey.trim() : '';
-        cachedRuntimeMapsApiKey = resolved;
+        if (resolved) {
+          cachedRuntimeMapsApiKey = resolved;
+        }
         setApiKey(resolved);
       })
       .catch(() => {
         if (cancelled) return;
-        cachedRuntimeMapsApiKey = '';
         setApiKey('');
       })
       .finally(() => {
