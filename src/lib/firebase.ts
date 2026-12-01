@@ -1,48 +1,19 @@
 import { initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import {
-  type Firestore,
   doc,
   enableNetwork,
   getDocFromServer,
   getFirestore,
-  initializeFirestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-let dbInstance: Firestore;
-try {
-  dbInstance = initializeFirestore(
-    app,
-    { experimentalAutoDetectLongPolling: true },
-    firebaseConfig.firestoreDatabaseId
-  );
-} catch {
-  dbInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-}
-
-export const db = dbInstance;
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-if (typeof window !== 'undefined') {
-  const wakeFirestore = () => {
-    if (typeof navigator === 'undefined' || navigator.onLine !== false) {
-      void enableNetwork(db).catch(() => {});
-    }
-  };
-  window.addEventListener('online', wakeFirestore);
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible') {
-        wakeFirestore();
-      }
-    });
-  }
-}
 
 export const OperationType = {
   CREATE: 'create',

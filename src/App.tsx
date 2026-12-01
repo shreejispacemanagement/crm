@@ -1,5 +1,5 @@
 import { type User, onAuthStateChanged } from 'firebase/auth';
-import { doc, onSnapshot } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import {
   BarChart3,
   Bell,
@@ -44,7 +44,7 @@ import { PropertyDetailView } from './components/PropertyDetailView.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
 import { apiFetch, formatDateTime, setCurrentCrmUser, setOnUnauthorized } from './lib/api.ts';
 import { mapUserDoc, resolveFirebaseSession, signOutFirebase } from './lib/crmAuth.ts';
-import { auth, db } from './lib/firebase.ts';
+import { auth, db, withFirestoreRetry } from './lib/firebase.ts';
 import type {
   CompanySettings,
   MasterItem,
@@ -214,13 +214,17 @@ export default function App() {
     };
   }, []);
 
-  // Live User Document Watch for Deactivation / Profile Sync
+  // User Document Sync for Deactivation / Profile Updates (unary getDoc avoids WatchStream target desync)
   const userUid = user?.uid || user?.id || null;
   useEffect(() => {
     if (!userUid) return;
-    const unsubscribe = onSnapshot(
-      doc(db, 'users', userUid),
-      (snap) => {
+    let active = true;
+
+    const syncUserProfile = async () => {
+      if (!active || !auth.currentUser) return;
+      try {
+        const snap = await withFirestoreRetry(() => getDoc(doc(db, 'users', userUid)), 2);
+        if (!active || !auth.currentUser) return;
         if (!snap.exists()) {
           handleLogout('Your account has been removed by Super Admin.');
           return;
@@ -233,12 +237,26 @@ export default function App() {
         setCurrentCrmUser(updated);
         setUser(updated);
         setTheme(updated.theme_preference || 'light');
-      },
-      () => {
-        // ignore transient listener error on signout
+      } catch {
+        // ignore transient sync error
       }
-    );
-    return () => unsubscribe();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncUserProfile();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(() => {
+      void syncUserProfile();
+    }, 30000);
+
+    return () => {
+      active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
   }, [userUid, handleLogout]);
 
   const loadWorkspaceMeta = useCallback(async () => {
