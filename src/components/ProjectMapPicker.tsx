@@ -261,13 +261,56 @@ interface ProjectMapPickerProps {
   heightClass?: string;
 }
 
+let cachedRuntimeMapsApiKey: string | null = MAPS_API_KEY || null;
+
 export const ProjectMapPicker: React.FC<ProjectMapPickerProps> = ({
   value,
   onChange,
   readonly = false,
   heightClass = 'h-72',
 }) => {
-  if (!MAPS_API_KEY) {
+  const [apiKey, setApiKey] = useState<string>(() => cachedRuntimeMapsApiKey || '');
+  const [loadingConfig, setLoadingConfig] = useState<boolean>(() => cachedRuntimeMapsApiKey === null);
+
+  useEffect(() => {
+    if (cachedRuntimeMapsApiKey !== null) {
+      setApiKey(cachedRuntimeMapsApiKey);
+      setLoadingConfig(false);
+      return;
+    }
+
+    let cancelled = false;
+    fetch('/api/public-config', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : { googleMapsApiKey: '' }))
+      .then((data: { googleMapsApiKey?: unknown }) => {
+        if (cancelled) return;
+        const resolved = typeof data?.googleMapsApiKey === 'string' ? data.googleMapsApiKey.trim() : '';
+        cachedRuntimeMapsApiKey = resolved;
+        setApiKey(resolved);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        cachedRuntimeMapsApiKey = '';
+        setApiKey('');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingConfig(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (loadingConfig) {
+    return (
+      <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs text-[#737373] dark:border-[#1E3349] dark:bg-[#0C141E]">
+        Loading Google Maps configuration...
+      </div>
+    );
+  }
+
+  if (!apiKey) {
     return (
       <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs text-[#737373] dark:border-[#1E3349] dark:bg-[#0C141E]">
         Google Maps API key is not configured. Map selection is currently unavailable.
@@ -276,7 +319,7 @@ export const ProjectMapPicker: React.FC<ProjectMapPickerProps> = ({
   }
 
   return (
-    <APIProvider apiKey={MAPS_API_KEY} libraries={['places']}>
+    <APIProvider apiKey={apiKey} libraries={['places']}>
       <MapCanvasInner value={value} onChange={onChange} readonly={readonly} heightClass={heightClass} />
     </APIProvider>
   );

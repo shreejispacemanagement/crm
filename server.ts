@@ -10,6 +10,16 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '15mb' }));
 
+  app.get('/api/public-config', (_req, res) => {
+    const googleMapsApiKey = (
+      process.env.VITE_GOOGLE_MAPS_API_KEY ||
+      process.env.GOOGLE_MAPS_API_KEY ||
+      ''
+    ).trim();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ googleMapsApiKey });
+  });
+
   app.use('/api/excel', excelRouter);
 
   const distDir = path.resolve(process.cwd(), 'dist');
