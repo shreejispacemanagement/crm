@@ -1,6 +1,18 @@
-import { Building2, Image as ImageIcon, MapPin, Plus, RotateCcw, Search, ShieldCheck } from 'lucide-react';
+import {
+  Building2,
+  Image as ImageIcon,
+  LayoutGrid,
+  List,
+  MapPin,
+  Plus,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, formatINR } from '../lib/api.ts';
 import {
   INVENTORY_AREA_UOMS,
   PROJECT_STATUS_OPTIONS,
@@ -26,6 +38,90 @@ function formatCompactBudget(amount: number | null): string {
   if (amount >= 100000) return `₹${trim(amount / 100000)}L`;
   if (amount >= 1000) return `₹${trim(amount / 1000)}K`;
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;
+}
+
+function getProjectQuickSummary(p: ProjectRecord): { configText: string; priceText: string } {
+  const bhkSet = Array.from(
+    new Set([
+      ...p.apartment_configs.map((c) => c.bhk).filter(Boolean),
+      ...p.residential_pricing.map((rp) => rp.bhk).filter(Boolean),
+    ])
+  );
+  let configText = '';
+  if (bhkSet.length > 0) {
+    configText = bhkSet.slice(0, 3).join(', ') + (bhkSet.length > 3 ? ` +${bhkSet.length - 3}` : '');
+  } else if (p.bhk_range_min || p.bhk_range_max) {
+    configText = [p.bhk_range_min, p.bhk_range_max].filter(Boolean).join(' – ');
+  }
+
+  const sizeCandidates: Array<{ min: number; max: number; uom: string }> = [];
+  if (p.apartment_configs.length > 0) {
+    const sizes = p.apartment_configs.map((c) => c.size).filter((n) => n > 0);
+    if (sizes.length > 0) {
+      sizeCandidates.push({ min: Math.min(...sizes), max: Math.max(...sizes), uom: p.apartment_configs[0].uom });
+    }
+  } else if (p.showroom_configs.length > 0) {
+    const sizes = p.showroom_configs.map((c) => c.size).filter((n) => n > 0);
+    if (sizes.length > 0) {
+      sizeCandidates.push({ min: Math.min(...sizes), max: Math.max(...sizes), uom: p.showroom_configs[0].uom });
+    }
+  } else if (p.commercial_min_size || p.commercial_max_size) {
+    const lo = p.commercial_min_size || p.commercial_max_size || 0;
+    const hi = p.commercial_max_size || lo;
+    if (lo > 0) sizeCandidates.push({ min: lo, max: hi, uom: p.commercial_size_uom || 'Sq. Ft.' });
+  } else if (p.min_plot_area || p.max_plot_area) {
+    const lo = p.min_plot_area || p.max_plot_area || 0;
+    const hi = p.max_plot_area || lo;
+    if (lo > 0) sizeCandidates.push({ min: lo, max: hi, uom: p.plot_area_uom || 'Sq. Yard' });
+  }
+  const sizeStr =
+    sizeCandidates.length > 0
+      ? sizeCandidates[0].min === sizeCandidates[0].max
+        ? `${sizeCandidates[0].min.toLocaleString('en-IN')} ${sizeCandidates[0].uom}`
+        : `${sizeCandidates[0].min.toLocaleString('en-IN')}–${sizeCandidates[0].max.toLocaleString('en-IN')} ${sizeCandidates[0].uom}`
+      : '';
+
+  const combinedConfig = [configText, sizeStr].filter(Boolean).join(' · ') || '—';
+
+  // Indicative price/rate
+  let priceText = '';
+  const unitPrices = p.residential_pricing
+    .filter((rp) => rp.pricing_method === 'unit_wise' && rp.total_price && rp.total_price > 0)
+    .map((rp) => rp.total_price as number);
+  const resRates = p.residential_pricing
+    .filter((rp) => rp.pricing_method === 'rate_based')
+    .flatMap((rp) =>
+      [rp.regular_rate, rp.dp_rate, rp.semi_dp_rate]
+        .filter((v): v is number => typeof v === 'number' && v > 0)
+        .map((v) => ({ val: v, uom: rp.rate_uom || 'Per Sq. Ft.' }))
+    );
+  const comRates = p.commercial_pricing
+    .filter((cp) => cp.rate && cp.rate > 0)
+    .map((cp) => ({ val: cp.rate as number, uom: cp.rate_uom || 'Per Sq. Ft.' }));
+
+  if (unitPrices.length > 0) {
+    const lo = Math.min(...unitPrices);
+    const hi = Math.max(...unitPrices);
+    priceText = lo === hi ? formatINR(lo, true) : `${formatINR(lo, true)} – ${formatINR(hi, true)}`;
+  } else if (resRates.length > 0) {
+    const lo = Math.min(...resRates.map((r) => r.val));
+    const hi = Math.max(...resRates.map((r) => r.val));
+    const uomShort = resRates[0].uom.replace(/^Per\s+/i, '/');
+    priceText =
+      lo === hi
+        ? `₹${lo.toLocaleString('en-IN')}${uomShort}`
+        : `₹${lo.toLocaleString('en-IN')}–₹${hi.toLocaleString('en-IN')}${uomShort}`;
+  } else if (comRates.length > 0) {
+    const lo = Math.min(...comRates.map((r) => r.val));
+    const hi = Math.max(...comRates.map((r) => r.val));
+    const uomShort = comRates[0].uom.replace(/^Per\s+/i, '/');
+    priceText =
+      lo === hi
+        ? `₹${lo.toLocaleString('en-IN')}${uomShort}`
+        : `₹${lo.toLocaleString('en-IN')}–₹${hi.toLocaleString('en-IN')}${uomShort}`;
+  }
+
+  return { configText: combinedConfig, priceText };
 }
 
 interface ProjectsViewProps {
@@ -59,6 +155,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [sizeUom, setSizeUom] = useState<InventoryAreaUom | ''>('');
   const [budgetMin, setBudgetMin] = useState('');
   const [budgetMax, setBudgetMax] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
   const [showCreate, setShowCreate] = useState(false);
 
   const localities = useMemo(
@@ -130,19 +228,81 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     return [...PROJECT_SUBTYPES_BY_TYPE.Residential, ...PROJECT_SUBTYPES_BY_TYPE.Commercial];
   }, [projectTypeFilter]);
 
-  const hasActiveFilters = Boolean(
-    search.trim() ||
-      projectTypeFilter ||
-      subtypeFilter ||
-      statusFilter ||
-      localityFilter ||
-      bhkFilter ||
-      sizeMin.trim() ||
-      sizeMax.trim() ||
-      sizeUom ||
-      budgetMin.trim() ||
-      budgetMax.trim()
-  );
+  const advancedFilterCount = useMemo(() => {
+    let n = 0;
+    if (subtypeFilter) n += 1;
+    if (statusFilter) n += 1;
+    if (bhkFilter && projectTypeFilter === 'Residential') n += 1;
+    if (sizeMin.trim() || sizeMax.trim()) n += 1;
+    if (budgetMin.trim() || budgetMax.trim()) n += 1;
+    return n;
+  }, [subtypeFilter, statusFilter, bhkFilter, projectTypeFilter, sizeMin, sizeMax, budgetMin, budgetMax]);
+
+  const activeChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; clear: () => void }> = [];
+    if (projectTypeFilter) {
+      chips.push({
+        key: 'type',
+        label: projectTypeFilter,
+        clear: () => {
+          setProjectTypeFilter('');
+          setSubtypeFilter('');
+          setBhkFilter('');
+        },
+      });
+    }
+    if (subtypeFilter) {
+      chips.push({ key: 'subtype', label: subtypeFilter, clear: () => setSubtypeFilter('') });
+    }
+    if (statusFilter) {
+      chips.push({ key: 'status', label: statusFilter, clear: () => setStatusFilter('') });
+    }
+    if (localityFilter) {
+      chips.push({ key: 'locality', label: localityFilter, clear: () => setLocalityFilter('') });
+    }
+    if (bhkFilter && projectTypeFilter === 'Residential') {
+      chips.push({ key: 'bhk', label: bhkFilter, clear: () => setBhkFilter('') });
+    }
+    if (sizeMin.trim() || sizeMax.trim()) {
+      const sLabel = `Size: ${sizeMin.trim() || '0'} – ${sizeMax.trim() || 'Any'}${sizeUom ? ` ${sizeUom}` : ''}`;
+      chips.push({
+        key: 'size',
+        label: sLabel,
+        clear: () => {
+          setSizeMin('');
+          setSizeMax('');
+          setSizeUom('');
+        },
+      });
+    }
+    if (budgetMinInr !== null || budgetMaxInr !== null) {
+      const bLabel = `Budget: ${budgetMinInr !== null ? formatCompactBudget(budgetMinInr) || '₹0' : 'Any'} – ${
+        budgetMaxInr !== null ? formatCompactBudget(budgetMaxInr) || '₹0' : 'Any'
+      }`;
+      chips.push({
+        key: 'budget',
+        label: bLabel,
+        clear: () => {
+          setBudgetMin('');
+          setBudgetMax('');
+        },
+      });
+    }
+    return chips;
+  }, [
+    projectTypeFilter,
+    subtypeFilter,
+    statusFilter,
+    localityFilter,
+    bhkFilter,
+    sizeMin,
+    sizeMax,
+    sizeUom,
+    budgetMinInr,
+    budgetMaxInr,
+  ]);
+
+  const hasActiveFilters = Boolean(search.trim() || activeChips.length > 0 || sizeUom);
 
   const resetFilters = () => {
     setSearch('');
@@ -166,7 +326,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   }, [projects]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -186,23 +346,23 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
           <div className="text-[11px] font-medium text-[#737373]">Total Projects</div>
           <div className="mt-1 text-xl font-bold font-mono-tabular text-[#16273A] dark:text-white">
             {counts.total}
           </div>
         </div>
-        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
           <div className="text-[11px] font-medium text-[#737373]">Residential</div>
           <div className="mt-1 text-xl font-bold font-mono-tabular text-[#16273A] dark:text-white">
             {counts.residential}
           </div>
         </div>
-        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
           <div className="text-[11px] font-medium text-[#737373]">Commercial</div>
           <div className="mt-1 text-xl font-bold font-mono-tabular text-[#C99B56]">{counts.commercial}</div>
         </div>
-        <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
           <div className="text-[11px] font-medium text-[#737373]">Ready to Move</div>
           <div className="mt-1 text-xl font-bold font-mono-tabular text-emerald-600 dark:text-emerald-400">
             {counts.ready}
@@ -210,10 +370,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 space-y-2.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
-          <div className="relative lg:col-span-2">
+      {/* Compact Toolbar & Collapsible Filters */}
+      <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px]">
             <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#737373]" />
             <input
               type="text"
@@ -240,32 +400,6 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </select>
 
           <select
-            value={subtypeFilter}
-            onChange={(e) => setSubtypeFilter(e.target.value)}
-            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
-          >
-            <option value="">All Sub Types</option>
-            {subtypeChoices.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
-          >
-            <option value="">All Statuses</option>
-            {PROJECT_STATUS_OPTIONS.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
-            ))}
-          </select>
-
-          <select
             value={localityFilter}
             onChange={(e) => setLocalityFilter(e.target.value)}
             className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
@@ -277,109 +411,205 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               </option>
             ))}
           </select>
-        </div>
 
-        {/* Row 2: Residential BHK + Size Range + Budget Range */}
-        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-[#F1F5F9] dark:border-[#1E3349]">
-          {projectTypeFilter === 'Residential' && (
-            <select
-              value={bhkFilter}
-              onChange={(e) => setBhkFilter(e.target.value)}
-              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
-            >
-              <option value="">All BHK</option>
-              {bhkOptions.map((b) => (
-                <option key={b.id} value={b.name}>
-                  {b.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          {/* Size Range Min & Max */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
-            <span className="text-[11px] font-semibold text-[#737373] px-1">Size:</span>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={sizeMin}
-              onChange={(e) => setSizeMin(e.target.value)}
-              placeholder="Min"
-              className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
-            />
-            <span className="text-[11px] text-[#737373]">–</span>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={sizeMax}
-              onChange={(e) => setSizeMax(e.target.value)}
-              placeholder="Max"
-              className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
-            />
-            <select
-              value={sizeUom}
-              onChange={(e) => setSizeUom(e.target.value as InventoryAreaUom | '')}
-              className="w-24 rounded border border-[#E2E8F0] bg-white px-1.5 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
-            >
-              <option value="">Any UOM</option>
-              {INVENTORY_AREA_UOMS.map((u) => (
-                <option key={u} value={u}>
-                  {u}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Budget Range Min & Max */}
-          <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
-            <span className="text-[11px] font-semibold text-[#737373] px-1">Budget (₹):</span>
-            <div className="flex items-center gap-1">
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={budgetMin}
-                onChange={(e) => setBudgetMin(e.target.value)}
-                placeholder="Min (e.g. 50000)"
-                className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
-              />
-              {budgetMinInr !== null && budgetMinInr > 0 && (
-                <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
-                  {formatCompactBudget(budgetMinInr)}
-                </span>
-              )}
-            </div>
-            <span className="text-[11px] text-[#737373]">–</span>
-            <div className="flex items-center gap-1">
-              <input
-                type="number"
-                min="0"
-                step="any"
-                value={budgetMax}
-                onChange={(e) => setBudgetMax(e.target.value)}
-                placeholder="Max (e.g. 5000000)"
-                className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
-              />
-              {budgetMaxInr !== null && budgetMaxInr > 0 && (
-                <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
-                  {formatCompactBudget(budgetMaxInr)}
-                </span>
-              )}
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+              showFilters || advancedFilterCount > 0
+                ? 'border-[#C99B56] bg-[#FBF6EE] text-[#16273A] dark:bg-[#2A2318] dark:text-[#C99B56]'
+                : 'border-[#E2E8F0] text-[#525252] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#D4D4D4]'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filters</span>
+            {advancedFilterCount > 0 && (
+              <span className="rounded-full bg-[#16273A] px-1.5 py-0.2 text-[10px] font-bold text-white dark:bg-[#C99B56] dark:text-[#16273A]">
+                {advancedFilterCount}
+              </span>
+            )}
+          </button>
 
           {hasActiveFilters && (
             <button
               type="button"
               onClick={resetFilters}
-              className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-xs font-medium text-[#C99B56] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:hover:bg-[#1A2C40]"
+              className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-2 text-xs font-medium text-[#C99B56] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:hover:bg-[#1A2C40]"
             >
               <RotateCcw className="h-3 w-3" /> Reset
             </button>
           )}
+
+          <div className="ml-auto flex items-center rounded-lg border border-[#E2E8F0] p-0.5 dark:border-[#1E3349]">
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              className={`rounded-md p-1.5 transition-colors ${
+                viewMode === 'table'
+                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                  : 'text-[#737373] hover:text-[#16273A] dark:hover:text-white'
+              }`}
+              title="Table View"
+              aria-label="Table View"
+            >
+              <List className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              className={`rounded-md p-1.5 transition-colors ${
+                viewMode === 'grid'
+                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                  : 'text-[#737373] hover:text-[#16273A] dark:hover:text-white'
+              }`}
+              title="Card Grid View"
+              aria-label="Card Grid View"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
+
+        {/* Collapsible Advanced Filter Drawer */}
+        {showFilters && (
+          <div className="space-y-2.5 pt-2.5 border-t border-[#F1F5F9] dark:border-[#1E3349]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <select
+                value={subtypeFilter}
+                onChange={(e) => setSubtypeFilter(e.target.value)}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+              >
+                <option value="">All Sub Types</option>
+                {subtypeChoices.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+              >
+                <option value="">All Statuses</option>
+                {PROJECT_STATUS_OPTIONS.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+
+              {projectTypeFilter === 'Residential' && (
+                <select
+                  value={bhkFilter}
+                  onChange={(e) => setBhkFilter(e.target.value)}
+                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+                >
+                  <option value="">All BHK</option>
+                  {bhkOptions.map((b) => (
+                    <option key={b.id} value={b.name}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Size Range Min & Max */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
+                <span className="text-[11px] font-semibold text-[#737373] px-1">Size:</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={sizeMin}
+                  onChange={(e) => setSizeMin(e.target.value)}
+                  placeholder="Min"
+                  className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+                />
+                <span className="text-[11px] text-[#737373]">–</span>
+                <input
+                  type="number"
+                  min="0"
+                  step="any"
+                  value={sizeMax}
+                  onChange={(e) => setSizeMax(e.target.value)}
+                  placeholder="Max"
+                  className="w-24 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+                />
+                <select
+                  value={sizeUom}
+                  onChange={(e) => setSizeUom(e.target.value as InventoryAreaUom | '')}
+                  className="w-24 rounded border border-[#E2E8F0] bg-white px-1.5 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+                >
+                  <option value="">Any UOM</option>
+                  {INVENTORY_AREA_UOMS.map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Budget Range Min & Max */}
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC]/70 px-2 py-1 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
+                <span className="text-[11px] font-semibold text-[#737373] px-1">Budget (₹):</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={budgetMin}
+                    onChange={(e) => setBudgetMin(e.target.value)}
+                    placeholder="Min (e.g. 50000)"
+                    className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+                  />
+                  {budgetMinInr !== null && budgetMinInr > 0 && (
+                    <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
+                      {formatCompactBudget(budgetMinInr)}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-[#737373]">–</span>
+                <div className="flex items-center gap-1">
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={budgetMax}
+                    onChange={(e) => setBudgetMax(e.target.value)}
+                    placeholder="Max (e.g. 5000000)"
+                    className="w-32 rounded border border-[#E2E8F0] bg-white px-2 py-1 text-xs focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#121E2C]"
+                  />
+                  {budgetMaxInr !== null && budgetMaxInr > 0 && (
+                    <span className="text-[11px] font-semibold text-[#C99B56] whitespace-nowrap">
+                      {formatCompactBudget(budgetMaxInr)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Active Filter Chips */}
+        {activeChips.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.clear}
+                className="inline-flex items-center gap-1 rounded-full border border-[#C99B56]/40 bg-[#FBF6EE] px-2.5 py-0.5 text-[11px] font-medium text-[#16273A] hover:border-[#C99B56] dark:bg-[#2A2318] dark:text-[#C99B56]"
+              >
+                <span>{chip.label}</span>
+                <X className="h-3 w-3 opacity-70" />
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {error && (
@@ -388,7 +618,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </div>
       )}
 
-      {/* Projects Table */}
+      {/* Projects Table or Grid */}
       <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden dark:border-[#1E3349] dark:bg-[#121E2C]">
         {loading ? (
           <div className="p-10 text-center text-xs text-[#737373]">Loading Project Master...</div>
@@ -397,16 +627,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <Building2 className="h-7 w-7 mx-auto text-[#C99B56] opacity-70" />
             <div className="text-xs font-semibold text-[#16273A] dark:text-white">No projects found</div>
             <p className="text-[11px] text-[#737373]">
-              Create a Project Master record first before adding individual Property units.
+              {hasActiveFilters
+                ? 'No projects match your current filters. Try clearing some filters.'
+                : 'Create a Project Master record first before adding individual Property units.'}
             </p>
           </div>
-        ) : (
+        ) : viewMode === 'table' ? (
           <div className="overflow-x-auto">
             <table className="min-w-full text-xs">
               <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373] border-b border-[#E2E8F0] dark:border-[#1E3349]">
                 <tr>
                   <th className="px-4 py-3 text-left">Project</th>
                   <th className="px-3 py-3 text-left">Type & Subtype</th>
+                  <th className="px-3 py-3 text-left">Config & Pricing</th>
                   <th className="px-3 py-3 text-left">Locality</th>
                   <th className="px-3 py-3 text-left">Status</th>
                   <th className="px-3 py-3 text-left">RERA</th>
@@ -417,6 +650,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
                 {projects.map((p) => {
                   const unitCount = propertyCounts[p.id] || 0;
+                  const summary = getProjectQuickSummary(p);
                   return (
                     <tr
                       key={p.id}
@@ -455,6 +689,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           {p.property_subtype}
                           {p.apartment_category ? ` · ${p.apartment_category}` : ''}
                         </div>
+                      </td>
+                      <td className="px-3 py-3">
+                        <div className="text-[#16273A] dark:text-white font-medium">{summary.configText}</div>
+                        {summary.priceText && (
+                          <div className="text-[11px] font-mono-tabular text-[#C99B56] font-semibold">
+                            {summary.priceText}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         <span className="inline-flex items-center gap-1">
@@ -501,6 +743,82 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
+            {projects.map((p) => {
+              const unitCount = propertyCounts[p.id] || 0;
+              const summary = getProjectQuickSummary(p);
+              return (
+                <div
+                  key={p.id}
+                  onClick={() => onOpenProject(p.id)}
+                  className="cursor-pointer rounded-xl border border-[#E2E8F0] overflow-hidden bg-white hover:border-[#C99B56] transition-colors flex flex-col dark:border-[#1E3349] dark:bg-[#0C141E]"
+                >
+                  <div className="relative h-36 bg-[#F8FAFC] dark:bg-[#121E2C]">
+                    {p.cover_image_url ? (
+                      <img src={p.cover_image_url} alt={p.project_name} className="h-full w-full object-cover" />
+                    ) : (
+                      <div className="h-full w-full flex items-center justify-center text-[#737373]">
+                        <Building2 className="h-8 w-8 opacity-30" />
+                      </div>
+                    )}
+                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+                      <span className="rounded bg-[#16273A]/90 px-2 py-0.5 text-[10px] font-mono-tabular font-bold text-[#C99B56]">
+                        {p.project_code}
+                      </span>
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                          p.project_status === 'Ready to Move'
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-700'
+                        }`}
+                      >
+                        {p.project_status}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
+                    <div className="space-y-1">
+                      <div className="text-sm font-bold text-[#16273A] dark:text-white truncate">
+                        {p.project_name}
+                      </div>
+                      <div className="text-[11px] text-[#737373] truncate">
+                        {p.developer_name} · {p.property_subtype}
+                      </div>
+                      <div className="text-[11px] text-[#525252] dark:text-[#A3A3A3] flex items-center gap-1">
+                        <MapPin className="h-3 w-3 text-[#C99B56] shrink-0" />
+                        <span className="truncate">{p.locality}</span>
+                      </div>
+                      <div className="pt-1 text-[11px] text-[#16273A] dark:text-white">
+                        <span className="font-medium">{summary.configText}</span>
+                        {summary.priceText && (
+                          <span className="block font-mono-tabular font-semibold text-[#C99B56]">
+                            {summary.priceText}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <div
+                      className="pt-2.5 border-t border-[#E2E8F0] dark:border-[#1E3349] flex items-center justify-between text-[11px]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="text-[#737373]">
+                        <strong className="font-mono-tabular text-[#16273A] dark:text-white">{unitCount}</strong> units
+                        {p.rera_registered ? ' · RERA' : ''}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onAddPropertyForProject(p)}
+                        className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                      >
+                        + Add Unit
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>

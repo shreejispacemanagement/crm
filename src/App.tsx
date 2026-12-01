@@ -383,22 +383,31 @@ export default function App() {
 
   const isAdmin = user.role === 'super_admin';
 
-  const navItems: Array<{ key: NavSection; label: string; icon: React.ReactNode; adminOnly?: boolean }> = [
-    { key: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" /> },
-    { key: 'leads', label: 'Leads', icon: <Users className="h-4 w-4" /> },
-    { key: 'projects', label: 'Projects', icon: <Building2 className="h-4 w-4" /> },
-    { key: 'properties', label: 'Properties', icon: <Home className="h-4 w-4" /> },
-    { key: 'calendar', label: 'Calendar', icon: <Calendar className="h-4 w-4" /> },
-    { key: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" /> },
-    { key: 'import', label: 'Excel Import', icon: <FileSpreadsheet className="h-4 w-4" />, adminOnly: true },
-    { key: 'masters', label: 'Masters', icon: <Database className="h-4 w-4" />, adminOnly: true },
-    { key: 'users', label: 'Team & Roles', icon: <Users className="h-4 w-4" />, adminOnly: true },
-    { key: 'deleted', label: 'Deleted Leads', icon: <Trash2 className="h-4 w-4" />, adminOnly: true },
-    { key: 'audit', label: 'Audit & Logs', icon: <History className="h-4 w-4" /> },
-    { key: 'profile', label: 'Profile & Settings', icon: <Settings className="h-4 w-4" /> },
+  type NavItem = {
+    key: NavSection;
+    label: string;
+    icon: React.ReactNode;
+    group: 'Workspace' | 'Inventory' | 'Administration';
+    adminOnly?: boolean;
+  };
+
+  const navItems: NavItem[] = [
+    { key: 'dashboard', label: 'Dashboard', icon: <LayoutDashboard className="h-4 w-4" />, group: 'Workspace' },
+    { key: 'leads', label: 'Leads', icon: <Users className="h-4 w-4" />, group: 'Workspace' },
+    { key: 'calendar', label: 'Calendar', icon: <Calendar className="h-4 w-4" />, group: 'Workspace' },
+    { key: 'reports', label: 'Reports', icon: <BarChart3 className="h-4 w-4" />, group: 'Workspace' },
+    { key: 'projects', label: 'Project Master', icon: <Building2 className="h-4 w-4" />, group: 'Inventory' },
+    { key: 'properties', label: 'Property Master', icon: <Home className="h-4 w-4" />, group: 'Inventory' },
+    { key: 'import', label: 'Excel Import', icon: <FileSpreadsheet className="h-4 w-4" />, group: 'Administration', adminOnly: true },
+    { key: 'masters', label: 'Masters', icon: <Database className="h-4 w-4" />, group: 'Administration', adminOnly: true },
+    { key: 'users', label: 'Team & Roles', icon: <Users className="h-4 w-4" />, group: 'Administration', adminOnly: true },
+    { key: 'deleted', label: 'Deleted Leads', icon: <Trash2 className="h-4 w-4" />, group: 'Administration', adminOnly: true },
+    { key: 'audit', label: 'Audit & Logs', icon: <History className="h-4 w-4" />, group: 'Administration' },
+    { key: 'profile', label: 'Profile & Settings', icon: <Settings className="h-4 w-4" />, group: 'Administration' },
   ];
 
   const visibleNav = navItems.filter((item) => !item.adminOnly || isAdmin);
+  const navGroups: Array<'Workspace' | 'Inventory' | 'Administration'> = ['Workspace', 'Inventory', 'Administration'];
 
   const navigateTo = (section: NavSection) => {
     setActiveNav(section);
@@ -425,23 +434,36 @@ export default function App() {
           <BrandMark settings={settings} />
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {visibleNav.map((item) => {
-            const active = activeNav === item.key;
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+          {navGroups.map((group) => {
+            const items = visibleNav.filter((item) => item.group === group);
+            if (items.length === 0) return null;
             return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => navigateTo(item.key)}
-                className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
-                  active
-                    ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
-                    : 'text-[#404040] hover:bg-[#FBF6EE]/70 dark:text-[#D4D4D4] dark:hover:bg-[#1A2C40]'
-                }`}
-              >
-                <span className={active ? 'text-[#C99B56] dark:text-[#16273A]' : 'text-[#737373]'}>{item.icon}</span>
-                <span>{item.label}</span>
-              </button>
+              <div key={group} className="space-y-1">
+                <div className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#737373]">
+                  {group}
+                </div>
+                {items.map((item) => {
+                  const active = activeNav === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => navigateTo(item.key)}
+                      className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                        active
+                          ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                          : 'text-[#404040] hover:bg-[#FBF6EE]/70 dark:text-[#D4D4D4] dark:hover:bg-[#1A2C40]'
+                      }`}
+                    >
+                      <span className={active ? 'text-[#C99B56] dark:text-[#16273A]' : 'text-[#737373]'}>
+                        {item.icon}
+                      </span>
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </nav>
@@ -489,22 +511,33 @@ export default function App() {
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-              {visibleNav.map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => navigateTo(item.key)}
-                  className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium ${
-                    activeNav === item.key
-                      ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
-                      : 'text-[#404040] dark:text-[#D4D4D4]'
-                  }`}
-                >
-                  {item.icon}
-                  <span>{item.label}</span>
-                </button>
-              ))}
+            <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-4">
+              {navGroups.map((group) => {
+                const items = visibleNav.filter((item) => item.group === group);
+                if (items.length === 0) return null;
+                return (
+                  <div key={group} className="space-y-1">
+                    <div className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#737373]">
+                      {group}
+                    </div>
+                    {items.map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => navigateTo(item.key)}
+                        className={`w-full flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-xs font-medium ${
+                          activeNav === item.key
+                            ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                            : 'text-[#404040] dark:text-[#D4D4D4]'
+                        }`}
+                      >
+                        {item.icon}
+                        <span>{item.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                );
+              })}
             </nav>
             <div className="p-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
               <button
@@ -635,7 +668,11 @@ export default function App() {
             <button
               type="button"
               onClick={() => setShowCreateLead(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[#16273A] px-3 py-2 text-xs font-semibold text-white hover:bg-[#20364F] dark:bg-[#C99B56] dark:text-[#16273A] whitespace-nowrap shrink-0"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                activeNav === 'projects' || activeNav === 'properties'
+                  ? 'border border-[#E2E8F0] text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-white dark:hover:bg-[#1A2C40]'
+                  : 'bg-[#16273A] text-white hover:bg-[#20364F] dark:bg-[#C99B56] dark:text-[#16273A]'
+              }`}
             >
               <Plus className="h-3.5 w-3.5" /> New Lead
             </button>

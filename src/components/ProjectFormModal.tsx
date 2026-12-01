@@ -7,7 +7,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   apiFetch,
   formatAmountInWords,
@@ -77,6 +77,29 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   onSaved,
 }) => {
   const isEdit = Boolean(initialProject);
+  const formScrollRef = useRef<HTMLFormElement | null>(null);
+  const [activeSection, setActiveSection] = useState<number>(1);
+
+  const jumpToSection = (num: number) => {
+    setActiveSection(num);
+    const el = formScrollRef.current?.querySelector(`[data-form-section="${num}"]`) as HTMLElement | null;
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleFormScroll = () => {
+    const container = formScrollRef.current;
+    if (!container) return;
+    const topOffset = container.getBoundingClientRect().top + 80;
+    const sections = container.querySelectorAll<HTMLElement>('[data-form-section]');
+    let current = 1;
+    sections.forEach((sec) => {
+      const idNum = Number(sec.dataset.formSection || 1);
+      if (sec.getBoundingClientRect().top <= topOffset) {
+        current = idNum;
+      }
+    });
+    setActiveSection(current);
+  };
 
   const localityOptions = useMemo(
     () =>
@@ -451,8 +474,38 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </button>
         </div>
 
+        {/* Section Quick-Jump Bar */}
+        <div className="flex items-center gap-1.5 overflow-x-auto px-5 py-2 border-b border-[#E2E8F0] bg-[#F8FAFC]/80 shrink-0 dark:border-[#1E3349] dark:bg-[#0C141E]/80">
+          {[
+            { num: 1, label: '1. Basic Info' },
+            { num: 2, label: '2. Map Location' },
+            { num: 3, label: '3. Contacts' },
+            { num: 4, label: '4. Config & Sizes' },
+            { num: 5, label: '5. Pricing' },
+            { num: 6, label: '6. Photos' },
+          ].map((tab) => (
+            <button
+              key={tab.num}
+              type="button"
+              onClick={() => jumpToSection(tab.num)}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
+                activeSection === tab.num
+                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                  : 'text-[#525252] hover:bg-[#FBF6EE] hover:text-[#16273A] dark:text-[#A3A3A3] dark:hover:bg-[#1A2C40] dark:hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-5 space-y-6">
+        <form
+          ref={formScrollRef}
+          onScroll={handleFormScroll}
+          onSubmit={handleSubmit}
+          className="flex-1 overflow-y-auto p-5 space-y-6"
+        >
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
               {error}
@@ -460,7 +513,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           )}
 
           {/* SECTION 1: BASIC PROJECT INFORMATION */}
-          <section className="space-y-4">
+          <section data-form-section="1" className="space-y-4 scroll-mt-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
               1. Basic Project Information
             </h3>
@@ -841,7 +894,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 2: GOOGLE MAP LOCATION */}
-          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+          <section data-form-section="2" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <div className="flex items-center gap-2">
               <MapPin className="h-4 w-4 text-[#C99B56]" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
@@ -852,7 +905,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 3: DEVELOPER SALES CONTACT DETAILS */}
-          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+          <section data-form-section="3" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
                 3. Developer Sales Contact Details
@@ -987,7 +1040,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 4: PROJECT CONFIGURATION & SIZE TABLES */}
-          <section className="space-y-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+          <section data-form-section="4" className="space-y-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
               4. Project Configuration & Size Setup
             </h3>
@@ -1540,7 +1593,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 5: PROJECT-LEVEL PRICING REFERENCE */}
-          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+          <section data-form-section="5" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
@@ -2113,7 +2166,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 6: PROJECT IMAGES (SEPARATE FROM UNIT PHOTOS) */}
-          <section className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+          <section data-form-section="6" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
