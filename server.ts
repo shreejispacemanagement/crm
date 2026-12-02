@@ -10,16 +10,6 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '15mb' }));
 
-  app.get('/api/public-config', (_req, res) => {
-    const googleMapsApiKey = (
-      process.env.VITE_GOOGLE_MAPS_API_KEY ||
-      process.env.GOOGLE_MAPS_API_KEY ||
-      ''
-    ).trim();
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({ googleMapsApiKey });
-  });
-
   app.use('/api/excel', excelRouter);
 
   const distDir = path.resolve(process.cwd(), 'dist');
@@ -42,21 +32,9 @@ async function startServer() {
       }
       next();
     });
-    app.use(express.static(distDir, { index: false }));
+    app.use(express.static(distDir));
     app.get('*', (_req, res) => {
-      const htmlPath = path.join(distDir, 'index.html');
-      let html = fs.readFileSync(htmlPath, 'utf8');
-      const googleMapsApiKey = (
-        process.env.VITE_GOOGLE_MAPS_API_KEY ||
-        process.env.GOOGLE_MAPS_API_KEY ||
-        ''
-      ).trim();
-      const serialized = JSON.stringify({ googleMapsApiKey }).replace(/</g, '\\u003c');
-      const injection = `<script>window.__SSM_PUBLIC_CONFIG__=${serialized};</script>`;
-      html = html.replace('</head>', `${injection}</head>`);
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Type', 'text/html; charset=utf-8');
-      res.send(html);
+      res.sendFile(path.join(distDir, 'index.html'));
     });
   }
 
