@@ -484,6 +484,7 @@
         "rera_registered": { "type": "boolean" },
         "rera_number": { "type": "string", "maxLength": 120 },
         "loading_factor": { "type": "number" },
+        "total_phases": { "type": "number" },
         "total_towers": { "type": "number" },
         "total_blocks": { "type": "number" },
         "total_floors": { "type": "number" },
@@ -514,6 +515,8 @@
         "commercial_pricing": { "type": "array", "description": "Up to 100 commercial floor-wise pricing reference rows" },
         "image_count": { "type": "number" },
         "cover_image_url": { "type": "string", "maxLength": 150000 },
+        "brochure_doc": { "type": "object" },
+        "fact_sheet_doc": { "type": "object" },
         "remarks": { "type": "string", "maxLength": 2000 },
         "created_by": { "type": "string", "minLength": 1, "maxLength": 128 },
         "created_by_name": { "type": "string", "maxLength": 120 },
@@ -554,12 +557,45 @@
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "parent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "data_url": { "type": "string", "minLength": 10, "maxLength": 350000 },
+        "image_category": { "type": "string", "enum": ["Amenities", "Interior", "Sample House", "Elevation"] },
         "caption": { "type": "string", "maxLength": 200 },
         "sort_order": { "type": "number" },
         "uploaded_by": { "type": "string", "minLength": 1, "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "parent_id", "data_url", "sort_order", "uploaded_by", "createdAt"]
+    },
+    "ProjectDocument": {
+      "title": "ProjectDocument",
+      "description": "Metadata for an uploaded project PDF document (Brochure or Fact Sheet, max 50 MB).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "doc_type": { "type": "string", "enum": ["brochure", "fact_sheet"] },
+        "file_name": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "file_size": { "type": "number" },
+        "mime_type": { "type": "string", "enum": ["application/pdf"] },
+        "chunk_count": { "type": "number" },
+        "uploaded_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "parent_id", "doc_type", "file_name", "file_size", "mime_type", "chunk_count", "uploaded_by", "createdAt"]
+    },
+    "ProjectDocumentChunk": {
+      "title": "ProjectDocumentChunk",
+      "description": "Ordered base64 chunk (<= 750 KB chars) of a project PDF document.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "parent_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "doc_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "chunk_index": { "type": "number" },
+        "data_b64": { "type": "string", "minLength": 1, "maxLength": 750000 },
+        "uploaded_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "parent_id", "doc_id", "chunk_index", "data_b64", "uploaded_by", "createdAt"]
     },
     "Property": {
       "title": "Property",
@@ -733,7 +769,15 @@
     },
     "/projects/{projectId}/images/{imageId}": {
       "schema": { "$ref": "#/entities/ProjectImage" },
-      "description": "Project-level images, kept distinct from individual unit photos."
+      "description": "Project-level images with category (Amenities, Interior, Sample House, Elevation), kept distinct from individual unit photos."
+    },
+    "/projects/{projectId}/documents/{docId}": {
+      "schema": { "$ref": "#/entities/ProjectDocument" },
+      "description": "Project-level Brochure and Fact Sheet PDF metadata (up to 50 MB each)."
+    },
+    "/projects/{projectId}/documents/{docId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/ProjectDocumentChunk" },
+      "description": "Chunked base64 payload for project PDF documents."
     },
     "/properties/{propertyId}": {
       "schema": { "$ref": "#/entities/Property" },

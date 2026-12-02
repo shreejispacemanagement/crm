@@ -1,5 +1,8 @@
 import {
   Building2,
+  Download,
+  Eye,
+  FileText,
   Image as ImageIcon,
   MapPin,
   Plus,
@@ -7,33 +10,50 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiFetch,
   formatAmountInWords,
+  getCurrentCrmUser,
   getMobileValidationError,
   handleMobileFieldChange,
 } from '../lib/api.ts';
 import { compressImageFile } from '../lib/imageUtils.ts';
 import {
+  fetchProjectPdfBlob,
+  formatPdfFileSize,
+  removeProjectPdfDocument,
+  uploadProjectPdfDocument,
+  validateProjectPdfFile,
+} from '../lib/inventoryService.ts';
+import {
+  APARTMENT_UNIT_TYPES,
   BUILDING_AGE_OPTIONS,
   COMMERCIAL_FLOOR_OPTIONS,
   INVENTORY_AREA_UOMS,
   INVENTORY_RATE_UOMS,
   INVENTORY_SIZE_TYPES,
+  MAX_PROJECT_PDF_SIZE_BYTES,
+  PENTHOUSE_UNIT_TYPES,
+  PROJECT_IMAGE_CATEGORIES,
   PROJECT_STATUS_OPTIONS,
   PROJECT_SUBTYPES_BY_TYPE,
   getFloorRangeList,
   type ApartmentCategory,
+  type ApartmentUnitType,
   type BuildingAgeOption,
   type InventoryAreaUom,
   type InventoryImageRecord,
   type InventoryRateUom,
   type InventorySizeType,
   type MasterItem,
+  type PenthouseUnitType,
   type ProjectApartmentConfigRow,
   type ProjectCommercialPricingRow,
   type ProjectDeveloperContact,
+  type ProjectDocType,
+  type ProjectDocumentMeta,
+  type ProjectImageCategory,
   type ProjectMapLocation,
   type ProjectRecord,
   type ProjectResidentialPricingRow,
@@ -43,12 +63,22 @@ import {
   type ProjectType,
 } from '../types.ts';
 import { ProjectMapPicker } from './ProjectMapPicker.tsx';
+import { ProjectPdfPreviewModal } from './ProjectPdfPreviewModal.tsx';
 
 interface LocalImageDraft {
   id: string;
   isExisting: boolean;
   data_url: string;
+  image_category: ProjectImageCategory | '';
   caption: string;
+  original_category?: ProjectImageCategory | '';
+  original_caption?: string;
+}
+
+interface LocalPdfDraft {
+  existing: ProjectDocumentMeta | null;
+  pendingFile: File | null;
+  removeExisting: boolean;
 }
 
 interface ProjectFormModalProps {
@@ -142,6 +172,11 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const [loadingFactor, setLoadingFactor] = useState(
     initialProject?.loading_factor !== null && initialProject?.loading_factor !== undefined
       ? String(initialProject.loading_factor)
+      : ''
+  );
+  const [totalPhases, setTotalPhases] = useState(
+    initialProject?.total_phases !== null && initialProject?.total_phases !== undefined
+      ? String(initialProject.total_phases)
       : ''
   );
   const [totalTowers, setTotalTowers] = useState(
@@ -254,16 +289,53 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       id: img.id,
       isExisting: true,
       data_url: img.data_url,
+      image_category: img.image_category || '',
       caption: img.caption || '',
+      original_category: img.image_category || '',
+      original_caption: img.caption || '',
     }))
   );
+  const [activeImageTab, setActiveImageTab] = useState<'All' | ProjectImageCategory>('All');
+  const [uploadImageCategory, setUploadImageCategory] = useState<ProjectImageCategory>('Elevation');
   const [removedImageIds, setRemovedImageIds] = useState<string[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
+
+  // Project PDF Documents (Brochure & Fact Sheet, max 50 MB each)
+  const [brochureDraft, setBrochureDraft] = useState<LocalPdfDraft>(() => ({
+    existing: initialProject?.brochure_doc || null,
+    pendingFile: null,
+    removeExisting: false,
+  }));
+  const [factSheetDraft, setFactSheetDraft] = useState<LocalPdfDraft>(() => ({
+    existing: initialProject?.fact_sheet_doc || null,
+    pendingFile: null,
+    removeExisting: false,
+  }));
+  const [brochureProgress, setBrochureProgress] = useState<number | null>(null);
+  const [factSheetProgress, setFactSheetProgress] = useState<number | null>(null);
+  const [loadingDocType, setLoadingDocType] = useState<ProjectDocType | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{
+    title: string;
+    fileName: string;
+    blobUrl: string;
+  } | null>(null);
+  const savedDraftProjectRef = useRef<ProjectRecord | null>(initialProject);
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreview?.blobUrl) {
+        URL.revokeObjectURL(pdfPreview.blobUrl);
+      }
+    };
+  }, [pdfPreview]);
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const subtypeChoices = PROJECT_SUBTYPES_BY_TYPE[projectType];
+  const isBungalowOrWeekend =
+    projectType === 'Residential' &&
+    (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes');
 
   const handleProjectTypeChange = (nextType: ProjectType) => {
     setProjectType(nextType);
@@ -301,6 +373,8 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     if (files.length === 0) return;
     setError(null);
     setUploadingImages(true);
+    const chosenCategory: ProjectImageCategory =
+      activeImageTab !== 'All' ? activeImageTab : uploadImageCategory;
     try {
       const added: LocalImageDraft[] = [];
       for (const file of files) {
@@ -312,6 +386,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           id: nextDraftId('pimg'),
           isExisting: false,
           data_url: dataUrl,
+          image_category: chosenCategory,
           caption: file.name.replace(/\.[^.]+$/, '').slice(0, 80),
         });
       }
@@ -331,6 +406,96 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     }
   };
 
+  const handleSelectPdf = async (docType: ProjectDocType, e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setError(null);
+    const label = docType === 'brochure' ? 'Brochure' : 'Fact Sheet';
+    try {
+      await validateProjectPdfFile(file, label);
+      if (docType === 'brochure') {
+        setBrochureDraft((prev) => ({ ...prev, pendingFile: file, removeExisting: false }));
+      } else {
+        setFactSheetDraft((prev) => ({ ...prev, pendingFile: file, removeExisting: false }));
+      }
+    } catch (err) {
+      setError((err as Error).message || `Invalid ${label} PDF file.`);
+    }
+  };
+
+  const handleRemovePdf = (docType: ProjectDocType) => {
+    if (docType === 'brochure') {
+      setBrochureDraft((prev) => ({
+        ...prev,
+        pendingFile: null,
+        removeExisting: Boolean(prev.existing),
+      }));
+    } else {
+      setFactSheetDraft((prev) => ({
+        ...prev,
+        pendingFile: null,
+        removeExisting: Boolean(prev.existing),
+      }));
+    }
+  };
+
+  const getPdfBlobForDraft = async (docType: ProjectDocType): Promise<{ blob: Blob; fileName: string } | null> => {
+    const draft = docType === 'brochure' ? brochureDraft : factSheetDraft;
+    if (draft.pendingFile) {
+      return { blob: draft.pendingFile, fileName: draft.pendingFile.name };
+    }
+    const targetProjectId = savedDraftProjectRef.current?.id || initialProject?.id;
+    if (draft.existing && !draft.removeExisting && targetProjectId) {
+      const blob = await fetchProjectPdfBlob(targetProjectId, draft.existing);
+      return { blob, fileName: draft.existing.file_name };
+    }
+    return null;
+  };
+
+  const handlePreviewPdf = async (docType: ProjectDocType) => {
+    setError(null);
+    setLoadingDocType(docType);
+    try {
+      const result = await getPdfBlobForDraft(docType);
+      if (!result) return;
+      const blobUrl = URL.createObjectURL(result.blob);
+      setPdfPreview((prev) => {
+        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        return {
+          title: docType === 'brochure' ? 'Project Brochure' : 'Project Fact Sheet',
+          fileName: result.fileName,
+          blobUrl,
+        };
+      });
+    } catch (err) {
+      setError((err as Error).message || 'Unable to load PDF preview.');
+    } finally {
+      setLoadingDocType(null);
+    }
+  };
+
+  const handleDownloadPdf = async (docType: ProjectDocType) => {
+    setError(null);
+    setLoadingDocType(docType);
+    try {
+      const result = await getPdfBlobForDraft(docType);
+      if (!result) return;
+      const url = URL.createObjectURL(result.blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = result.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to download PDF.');
+    } finally {
+      setLoadingDocType(null);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -343,6 +508,29 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     }
     if (reraRegistered && !reraNumber.trim()) {
       return setError('RERA Number is mandatory when RERA Registered is Yes.');
+    }
+
+    if (projectType === 'Residential' && propertySubtype === 'Apartments') {
+      for (const row of apartmentConfigs) {
+        if (!row.block.trim() && !row.bhk.trim() && !row.size) continue;
+        if (!row.unit_type) {
+          return setError(
+            `Select Unit Type (Simplex, Duplex, Triplex, or Penthouse) for Apartment row Block ${row.block || '?'} · ${row.bhk || ''}.`
+          );
+        }
+        if (row.unit_type === 'Penthouse') {
+          if (!row.penthouse_type) {
+            return setError(
+              `Select Penthouse Type (Simplex Penthouse, Duplex Penthouse, or Triplex Penthouse) for Block ${row.block || '?'} · ${row.bhk || ''}.`
+            );
+          }
+          if (!row.terrace_area || row.terrace_area <= 0) {
+            return setError(
+              `Enter Terrace Area (> 0) for Penthouse row Block ${row.block || '?'} · ${row.bhk || ''}.`
+            );
+          }
+        }
+      }
     }
 
     for (const c of developerContacts) {
@@ -378,11 +566,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
         rera_registered: reraRegistered,
         rera_number: reraRegistered ? reraNumber.trim() : null,
         loading_factor: loadingFactor ? Number(loadingFactor) : null,
-        total_towers: totalTowers !== '' ? Number(totalTowers) : null,
-        total_blocks: totalBlocks !== '' ? Number(totalBlocks) : null,
-        total_floors: totalFloors !== '' ? Number(totalFloors) : null,
+        total_phases: totalPhases !== '' ? Number(totalPhases) : null,
+        total_towers: isBungalowOrWeekend ? null : totalTowers !== '' ? Number(totalTowers) : null,
+        total_blocks: isBungalowOrWeekend ? null : totalBlocks !== '' ? Number(totalBlocks) : null,
+        total_floors: isBungalowOrWeekend ? null : totalFloors !== '' ? Number(totalFloors) : null,
         total_units: totalUnits !== '' ? Number(totalUnits) : null,
-        basement_floors: basementFloors !== '' ? Number(basementFloors) : null,
+        basement_floors: isBungalowOrWeekend ? null : basementFloors !== '' ? Number(basementFloors) : null,
         architect_names: architectNames.map((a) => a.trim()).filter(Boolean),
         locality,
         google_map_location: mapLocation,
@@ -422,28 +611,121 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
         remarks: remarks.trim() || null,
       };
 
-      if (isEdit && initialProject) {
+      let savedProject: ProjectRecord;
+      const targetExistingProject = savedDraftProjectRef.current || (isEdit ? initialProject : null);
+
+      if (targetExistingProject) {
         payload.removed_image_ids = removedImageIds;
         payload.new_images = images
           .filter((img) => !img.isExisting)
-          .map((img) => ({ data_url: img.data_url, caption: img.caption || null }));
-        const res = await apiFetch<{ project: ProjectRecord }>(`/api/projects/${initialProject.id}`, {
+          .map((img) => ({
+            data_url: img.data_url,
+            image_category: img.image_category || null,
+            caption: img.caption || null,
+          }));
+        payload.updated_images = images
+          .filter(
+            (img) =>
+              img.isExisting &&
+              (img.image_category !== (img.original_category || '') ||
+                img.caption !== (img.original_caption || ''))
+          )
+          .map((img) => ({
+            id: img.id,
+            image_category: img.image_category || null,
+            caption: img.caption || null,
+          }));
+        const res = await apiFetch<{ project: ProjectRecord }>(`/api/projects/${targetExistingProject.id}`, {
           method: 'PATCH',
           body: JSON.stringify(payload),
         });
-        onSaved(res.project);
+        savedProject = res.project;
       } else {
-        payload.images = images.map((img) => ({ data_url: img.data_url, caption: img.caption || null }));
-        const res = await apiFetch<{ project: ProjectRecord }>('/api/projects', {
+        payload.images = images.map((img) => ({
+          data_url: img.data_url,
+          image_category: img.image_category || null,
+          caption: img.caption || null,
+        }));
+        const res = await apiFetch<{ project: ProjectRecord; images?: InventoryImageRecord[] }>('/api/projects', {
           method: 'POST',
           body: JSON.stringify(payload),
         });
-        onSaved(res.project);
+        savedProject = res.project;
+        savedDraftProjectRef.current = savedProject;
+        if (res.images) {
+          setImages(
+            res.images.map((img) => ({
+              id: img.id,
+              isExisting: true,
+              data_url: img.data_url,
+              image_category: img.image_category || '',
+              caption: img.caption || '',
+              original_category: img.image_category || '',
+              original_caption: img.caption || '',
+            }))
+          );
+          setRemovedImageIds([]);
+        }
       }
+
+      const currentUser = getCurrentCrmUser();
+      if (currentUser) {
+        if (brochureDraft.pendingFile) {
+          setBrochureProgress(0);
+          const meta = await uploadProjectPdfDocument({
+            projectId: savedProject.id,
+            docType: 'brochure',
+            file: brochureDraft.pendingFile,
+            user: currentUser,
+            previousDocId: brochureDraft.existing?.doc_id || null,
+            onProgress: (pct) => setBrochureProgress(pct),
+          });
+          savedProject = { ...savedProject, brochure_doc: meta };
+          setBrochureDraft({ existing: meta, pendingFile: null, removeExisting: false });
+          setBrochureProgress(null);
+        } else if (brochureDraft.removeExisting && brochureDraft.existing) {
+          await removeProjectPdfDocument({
+            projectId: savedProject.id,
+            docType: 'brochure',
+            docId: brochureDraft.existing.doc_id,
+            user: currentUser,
+          });
+          savedProject = { ...savedProject, brochure_doc: null };
+          setBrochureDraft({ existing: null, pendingFile: null, removeExisting: false });
+        }
+
+        if (factSheetDraft.pendingFile) {
+          setFactSheetProgress(0);
+          const meta = await uploadProjectPdfDocument({
+            projectId: savedProject.id,
+            docType: 'fact_sheet',
+            file: factSheetDraft.pendingFile,
+            user: currentUser,
+            previousDocId: factSheetDraft.existing?.doc_id || null,
+            onProgress: (pct) => setFactSheetProgress(pct),
+          });
+          savedProject = { ...savedProject, fact_sheet_doc: meta };
+          setFactSheetDraft({ existing: meta, pendingFile: null, removeExisting: false });
+          setFactSheetProgress(null);
+        } else if (factSheetDraft.removeExisting && factSheetDraft.existing) {
+          await removeProjectPdfDocument({
+            projectId: savedProject.id,
+            docType: 'fact_sheet',
+            docId: factSheetDraft.existing.doc_id,
+            user: currentUser,
+          });
+          savedProject = { ...savedProject, fact_sheet_doc: null };
+          setFactSheetDraft({ existing: null, pendingFile: null, removeExisting: false });
+        }
+      }
+
+      onSaved(savedProject);
     } catch (err) {
       setError((err as Error).message || 'Unable to save project.');
     } finally {
       setSaving(false);
+      setBrochureProgress(null);
+      setFactSheetProgress(null);
     }
   };
 
@@ -482,7 +764,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             { num: 3, label: '3. Contacts' },
             { num: 4, label: '4. Config & Sizes' },
             { num: 5, label: '5. Pricing' },
-            { num: 6, label: '6. Photos' },
+            { num: 6, label: '6. Media & Docs' },
           ].map((tab) => (
             <button
               key={tab.num}
@@ -777,43 +1059,60 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
               </div>
 
               <div>
-                <label className={labelCls}>Total Towers</label>
+                <label className={labelCls}>Total Phases (If Available)</label>
                 <input
                   type="number"
                   min="0"
                   step="1"
-                  value={totalTowers}
-                  onChange={(e) => setTotalTowers(e.target.value)}
-                  placeholder="e.g. 4"
+                  value={totalPhases}
+                  onChange={(e) => setTotalPhases(e.target.value)}
+                  placeholder="e.g. 2 (Optional)"
                   className={inputCls}
                 />
               </div>
 
-              <div>
-                <label className={labelCls}>Total Blocks</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={totalBlocks}
-                  onChange={(e) => setTotalBlocks(e.target.value)}
-                  placeholder="e.g. 6"
-                  className={inputCls}
-                />
-              </div>
+              {!isBungalowOrWeekend && (
+                <>
+                  <div>
+                    <label className={labelCls}>Total Towers</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={totalTowers}
+                      onChange={(e) => setTotalTowers(e.target.value)}
+                      placeholder="e.g. 4"
+                      className={inputCls}
+                    />
+                  </div>
 
-              <div>
-                <label className={labelCls}>Total Floors</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={totalFloors}
-                  onChange={(e) => setTotalFloors(e.target.value)}
-                  placeholder="e.g. 14"
-                  className={inputCls}
-                />
-              </div>
+                  <div>
+                    <label className={labelCls}>Total Blocks</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={totalBlocks}
+                      onChange={(e) => setTotalBlocks(e.target.value)}
+                      placeholder="e.g. 6"
+                      className={inputCls}
+                    />
+                  </div>
+
+                  <div>
+                    <label className={labelCls}>Total Floors</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="1"
+                      value={totalFloors}
+                      onChange={(e) => setTotalFloors(e.target.value)}
+                      placeholder="e.g. 14"
+                      className={inputCls}
+                    />
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className={labelCls}>Total Units</label>
@@ -828,18 +1127,20 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                 />
               </div>
 
-              <div>
-                <label className={labelCls}>Basement Floors</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={basementFloors}
-                  onChange={(e) => setBasementFloors(e.target.value)}
-                  placeholder="e.g. 2"
-                  className={inputCls}
-                />
-              </div>
+              {!isBungalowOrWeekend && (
+                <div>
+                  <label className={labelCls}>Basement Floors</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={basementFloors}
+                    onChange={(e) => setBasementFloors(e.target.value)}
+                    placeholder="e.g. 2"
+                    className={inputCls}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Architect Names */}
@@ -1054,7 +1355,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                         Apartment Configurations (Exact Unit Size per Row)
                       </div>
                       <div className="text-[11px] text-[#737373]">
-                        Each row records one exact Block, BHK, and exact size — no min-to-max range.
+                        Each row records one exact Block, BHK, Unit Type, and exact size — no min-to-max range.
                       </div>
                     </div>
                     <button
@@ -1066,6 +1367,10 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             id: nextDraftId('apt'),
                             block: 'A',
                             bhk: bhkOptions[0]?.name || '3 BHK',
+                            unit_type: 'Simplex',
+                            penthouse_type: null,
+                            terrace_area: null,
+                            terrace_uom: null,
                             size: 0,
                             size_type: 'Carpet',
                             uom: 'Sq. Ft.',
@@ -1087,6 +1392,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                           <tr>
                             <th className="px-3 py-2 text-left">Block *</th>
                             <th className="px-3 py-2 text-left">BHK *</th>
+                            <th className="px-3 py-2 text-left">Unit Type *</th>
                             <th className="px-3 py-2 text-left">Exact Size *</th>
                             <th className="px-3 py-2 text-left">Carpet / Super Buildup *</th>
                             <th className="px-3 py-2 text-left">UOM *</th>
@@ -1095,7 +1401,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                         </thead>
                         <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
                           {apartmentConfigs.map((row, idx) => (
-                            <tr key={row.id}>
+                            <tr key={row.id} className="align-top">
                               <td className="p-2">
                                 <input
                                   type="text"
@@ -1128,6 +1434,120 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                     <option value={row.bhk}>{row.bhk}</option>
                                   )}
                                 </select>
+                              </td>
+                              <td className="p-2 min-w-[220px]">
+                                <select
+                                  value={row.unit_type || ''}
+                                  onChange={(e) => {
+                                    const nextUnit = (e.target.value || null) as ApartmentUnitType | null;
+                                    setApartmentConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? {
+                                              ...r,
+                                              unit_type: nextUnit,
+                                              penthouse_type:
+                                                nextUnit === 'Penthouse'
+                                                  ? r.penthouse_type || 'Simplex Penthouse'
+                                                  : null,
+                                              terrace_area: nextUnit === 'Penthouse' ? r.terrace_area ?? null : null,
+                                              terrace_uom:
+                                                nextUnit === 'Penthouse'
+                                                  ? r.terrace_uom || r.uom || 'Sq. Ft.'
+                                                  : null,
+                                            }
+                                          : r
+                                      )
+                                    );
+                                  }}
+                                  className={inputCls}
+                                >
+                                  {!row.unit_type && <option value="">Select Unit Type...</option>}
+                                  {APARTMENT_UNIT_TYPES.map((ut) => (
+                                    <option key={ut} value={ut}>
+                                      {ut}
+                                    </option>
+                                  ))}
+                                </select>
+                                {row.unit_type === 'Penthouse' && (
+                                  <div className="mt-1.5 space-y-1.5">
+                                    <div>
+                                      <div className="mb-0.5 text-[10px] font-semibold text-[#C99B56]">
+                                        Penthouse Type *
+                                      </div>
+                                      <select
+                                        value={row.penthouse_type || ''}
+                                        onChange={(e) =>
+                                          setApartmentConfigs((prev) =>
+                                            prev.map((r, i) =>
+                                              i === idx
+                                                ? {
+                                                    ...r,
+                                                    penthouse_type: (e.target.value || null) as PenthouseUnitType | null,
+                                                  }
+                                                : r
+                                            )
+                                          )
+                                        }
+                                        className={inputCls}
+                                      >
+                                        {!row.penthouse_type && <option value="">Select Penthouse Type...</option>}
+                                        {PENTHOUSE_UNIT_TYPES.map((pt) => (
+                                          <option key={pt} value={pt}>
+                                            {pt}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+                                    <div>
+                                      <div className="mb-0.5 text-[10px] font-semibold text-[#C99B56]">
+                                        Terrace Area *
+                                      </div>
+                                      <div className="flex gap-1.5">
+                                        <input
+                                          type="number"
+                                          min="1"
+                                          step="any"
+                                          value={row.terrace_area ?? ''}
+                                          onChange={(e) =>
+                                            setApartmentConfigs((prev) =>
+                                              prev.map((r, i) =>
+                                                i === idx
+                                                  ? {
+                                                      ...r,
+                                                      terrace_area: e.target.value ? Number(e.target.value) : null,
+                                                      terrace_uom: r.terrace_uom || r.uom || 'Sq. Ft.',
+                                                    }
+                                                  : r
+                                              )
+                                            )
+                                          }
+                                          placeholder="e.g. 650"
+                                          className={`${inputCls} flex-1 min-w-0`}
+                                        />
+                                        <select
+                                          value={row.terrace_uom || row.uom || 'Sq. Ft.'}
+                                          onChange={(e) =>
+                                            setApartmentConfigs((prev) =>
+                                              prev.map((r, i) =>
+                                                i === idx
+                                                  ? { ...r, terrace_uom: e.target.value as InventoryAreaUom }
+                                                  : r
+                                              )
+                                            )
+                                          }
+                                          className="w-24 shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-1.5 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                                        >
+                                          {INVENTORY_AREA_UOMS.map((u) => (
+                                            <option key={u} value={u}>
+                                              {u}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
                               </td>
                               <td className="p-2">
                                 <input
@@ -1847,12 +2267,26 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                   className={inputCls}
                                 >
                                   <option value="">Custom / Manual</option>
-                                  {apartmentConfigs.map((cfg) => (
-                                    <option key={cfg.id} value={cfg.id}>
-                                      Block {cfg.block} · {cfg.bhk} · {cfg.size} {cfg.uom}
-                                      {cfg.size_type ? ` (${cfg.size_type})` : ''}
-                                    </option>
-                                  ))}
+                                  {apartmentConfigs.map((cfg) => {
+                                    const typeLabel =
+                                      cfg.unit_type === 'Penthouse'
+                                        ? [
+                                            cfg.penthouse_type || 'Penthouse',
+                                            cfg.terrace_area
+                                              ? `Terrace ${cfg.terrace_area} ${cfg.terrace_uom || cfg.uom}`
+                                              : '',
+                                          ]
+                                            .filter(Boolean)
+                                            .join(' · ')
+                                        : cfg.unit_type || '';
+                                    return (
+                                      <option key={cfg.id} value={cfg.id}>
+                                        Block {cfg.block} · {cfg.bhk}
+                                        {typeLabel ? ` (${typeLabel})` : ''} · {cfg.size} {cfg.uom}
+                                        {cfg.size_type ? ` (${cfg.size_type})` : ''}
+                                      </option>
+                                    );
+                                  })}
                                 </select>
                               </div>
                             )}
@@ -2165,72 +2599,286 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             )}
           </section>
 
-          {/* SECTION 6: PROJECT IMAGES (SEPARATE FROM UNIT PHOTOS) */}
-          <section data-form-section="6" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* SECTION 6: PROJECT DOCUMENTS (PDF) & CATEGORIZED IMAGES */}
+          <section data-form-section="6" className="space-y-5 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+            {/* 6A. PDF Document Uploads (Brochure & Fact Sheet, max 50 MB) */}
+            <div className="space-y-2.5">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
-                  6. Project Images (Project-Level Only)
+                  6. Project Documents & Media
                 </h3>
                 <p className="text-[11px] text-[#737373]">
-                  Elevation, brochure renders, club house & site photos. Stored separately from unit-specific Property photos.
+                  Upload Project Brochure and Fact Sheet in PDF format (maximum {formatPdfFileSize(MAX_PROJECT_PDF_SIZE_BYTES)} per file).
                 </p>
               </div>
-              <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-[#C99B56]">
-                <Upload className="h-3.5 w-3.5" />
-                {uploadingImages ? 'Processing...' : 'Upload Project Images'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  disabled={uploadingImages}
-                  onChange={handleImageUpload}
-                  className="hidden"
-                />
-              </label>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {(['brochure', 'fact_sheet'] as const).map((docType) => {
+                  const isBrochure = docType === 'brochure';
+                  const title = isBrochure ? 'Brochure (PDF)' : 'Fact Sheet (PDF)';
+                  const draft = isBrochure ? brochureDraft : factSheetDraft;
+                  const progress = isBrochure ? brochureProgress : factSheetProgress;
+                  const activeFileName =
+                    draft.pendingFile?.name || (!draft.removeExisting ? draft.existing?.file_name : null);
+                  const activeFileSize =
+                    draft.pendingFile?.size ?? (!draft.removeExisting ? draft.existing?.file_size ?? null : null);
+                  const isBusy = loadingDocType === docType || progress !== null;
+
+                  return (
+                    <div
+                      key={docType}
+                      className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 p-3.5 space-y-2.5 dark:border-[#1E3349] dark:bg-[#0C141E]/70"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#16273A] text-[#C99B56] dark:bg-[#C99B56] dark:text-[#16273A]">
+                            <FileText className="h-4 w-4" />
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold text-[#16273A] dark:text-white">{title}</div>
+                            <div className="text-[10px] text-[#737373]">PDF only · Max 50 MB</div>
+                          </div>
+                        </div>
+
+                        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-[#C99B56]">
+                          <Upload className="h-3 w-3" />
+                          {activeFileName ? 'Replace PDF' : 'Upload PDF'}
+                          <input
+                            type="file"
+                            accept="application/pdf,.pdf"
+                            disabled={saving || isBusy}
+                            onChange={(e) => handleSelectPdf(docType, e)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      {activeFileName ? (
+                        <div className="rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 space-y-2 dark:border-[#1E3349] dark:bg-[#121E2C]">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-semibold text-[#16273A] dark:text-white">
+                                {activeFileName}
+                              </div>
+                              <div className="text-[10px] text-[#737373]">
+                                {activeFileSize ? formatPdfFileSize(activeFileSize) : 'PDF'}
+                                {draft.pendingFile ? ' · Ready to upload on save' : ' · Saved'}
+                              </div>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handlePreviewPdf(docType)}
+                                className="rounded-md border border-[#E2E8F0] px-2 py-1 text-[10px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                                title="Preview PDF"
+                              >
+                                <span className="inline-flex items-center gap-1">
+                                  <Eye className="h-3 w-3" /> View
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleDownloadPdf(docType)}
+                                className="rounded-md border border-[#E2E8F0] p-1 text-[#525252] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#D4D4D4]"
+                                title="Download PDF"
+                              >
+                                <Download className="h-3 w-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={saving || isBusy}
+                                onClick={() => handleRemovePdf(docType)}
+                                className="rounded-md p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30"
+                                title="Remove PDF"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {progress !== null && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between text-[10px] font-medium text-[#C99B56]">
+                                <span>Uploading {isBrochure ? 'Brochure' : 'Fact Sheet'}...</span>
+                                <span>{progress}%</span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-[#1E3349]">
+                                <div
+                                  className="h-full bg-[#C99B56] transition-all"
+                                  style={{ width: `${progress}%` }}
+                                />
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-dashed border-[#E2E8F0] px-3 py-3 text-center text-[11px] text-[#737373] dark:border-[#1E3349]">
+                          No {isBrochure ? 'Brochure' : 'Fact Sheet'} uploaded yet.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
-            {images.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-xs text-[#737373] dark:border-[#1E3349]">
-                <ImageIcon className="h-5 w-5 mx-auto mb-1 opacity-60" />
-                No project images uploaded yet.
-              </div>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                {images.map((img) => (
-                  <div
-                    key={img.id}
-                    className="rounded-xl border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#0C141E]"
-                  >
-                    <div className="relative h-28 bg-black/5">
-                      <img src={img.data_url} alt={img.caption || 'Project'} className="h-full w-full object-cover" />
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveImage(img)}
-                        className="absolute top-1.5 right-1.5 rounded-full bg-black/70 p-1 text-white hover:bg-red-600"
-                        title="Remove image"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                    <div className="p-2">
-                      <input
-                        type="text"
-                        value={img.caption}
-                        disabled={img.isExisting}
-                        onChange={(e) =>
-                          setImages((prev) =>
-                            prev.map((row) => (row.id === img.id ? { ...row, caption: e.target.value } : row))
-                          )
-                        }
-                        placeholder="Caption (e.g. Elevation)"
-                        className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] dark:border-[#1E3349] dark:bg-[#121E2C]"
-                      />
-                    </div>
+            {/* 6B. Categorized Project Images (Amenities, Interior, Sample House, Elevation) */}
+            <div className="space-y-3 pt-3 border-t border-dashed border-[#E2E8F0] dark:border-[#1E3349]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-semibold text-[#16273A] dark:text-white">
+                    Project Images ({images.length}/25)
                   </div>
-                ))}
+                  <p className="text-[11px] text-[#737373]">
+                    Organize photos by type: Amenities, Interior, Sample House, or Elevation. Stored separately from unit photos.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {activeImageTab === 'All' && (
+                    <select
+                      value={uploadImageCategory}
+                      onChange={(e) => setUploadImageCategory(e.target.value as ProjectImageCategory)}
+                      className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                      aria-label="Upload Image Type"
+                    >
+                      {PROJECT_IMAGE_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          Type: {cat}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-[#C99B56]">
+                    <Upload className="h-3.5 w-3.5" />
+                    {uploadingImages
+                      ? 'Processing...'
+                      : activeImageTab === 'All'
+                      ? `Upload ${uploadImageCategory} Images`
+                      : `Upload ${activeImageTab} Images`}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={uploadingImages}
+                      onChange={handleImageUpload}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
               </div>
-            )}
+
+              {/* Category Filter Tabs */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['All', ...PROJECT_IMAGE_CATEGORIES] as const).map((tab) => {
+                  const count =
+                    tab === 'All'
+                      ? images.length
+                      : images.filter((img) => img.image_category === tab).length;
+                  const active = activeImageTab === tab;
+                  return (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() => {
+                        setActiveImageTab(tab);
+                        if (tab !== 'All') setUploadImageCategory(tab);
+                      }}
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                          : 'border border-[#E2E8F0] bg-white text-[#525252] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-[#D4D4D4]'
+                      }`}
+                    >
+                      {tab} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+
+              {(() => {
+                const visibleImages =
+                  activeImageTab === 'All'
+                    ? images
+                    : images.filter((img) => img.image_category === activeImageTab);
+                if (visibleImages.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-dashed border-[#E2E8F0] p-6 text-center text-xs text-[#737373] dark:border-[#1E3349]">
+                      <ImageIcon className="h-5 w-5 mx-auto mb-1 opacity-60" />
+                      {activeImageTab === 'All'
+                        ? 'No project images uploaded yet.'
+                        : `No ${activeImageTab} images uploaded yet.`}
+                    </div>
+                  );
+                }
+                return (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                    {visibleImages.map((img) => (
+                      <div
+                        key={img.id}
+                        className="rounded-xl border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#0C141E]"
+                      >
+                        <div className="relative h-28 bg-black/5">
+                          <img src={img.data_url} alt={img.caption || 'Project'} className="h-full w-full object-cover" />
+                          {img.image_category && (
+                            <span className="absolute top-1.5 left-1.5 rounded bg-[#16273A]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#C99B56]">
+                              {img.image_category}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveImage(img)}
+                            className="absolute top-1.5 right-1.5 rounded-full bg-black/70 p-1 text-white hover:bg-red-600"
+                            title="Remove image"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                        <div className="p-2 space-y-1.5">
+                          <select
+                            value={img.image_category || ''}
+                            onChange={(e) =>
+                              setImages((prev) =>
+                                prev.map((row) =>
+                                  row.id === img.id
+                                    ? {
+                                        ...row,
+                                        image_category: (e.target.value || '') as ProjectImageCategory | '',
+                                      }
+                                    : row
+                                )
+                              )
+                            }
+                            className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#16273A] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                          >
+                            {!img.image_category && <option value="">Select Image Type...</option>}
+                            {PROJECT_IMAGE_CATEGORIES.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat}
+                              </option>
+                            ))}
+                          </select>
+                          <input
+                            type="text"
+                            value={img.caption}
+                            onChange={(e) =>
+                              setImages((prev) =>
+                                prev.map((row) => (row.id === img.id ? { ...row, caption: e.target.value } : row))
+                              )
+                            }
+                            placeholder="Caption (optional)"
+                            className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] dark:border-[#1E3349] dark:bg-[#121E2C]"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
           </section>
 
           {/* Footer Submit Row */}
@@ -2252,6 +2900,23 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </div>
         </form>
       </div>
+
+      {pdfPreview && (
+        <ProjectPdfPreviewModal
+          title={pdfPreview.title}
+          fileName={pdfPreview.fileName}
+          blobUrl={pdfPreview.blobUrl}
+          onDownload={() => {
+            const a = document.createElement('a');
+            a.href = pdfPreview.blobUrl;
+            a.download = pdfPreview.fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }}
+          onClose={() => setPdfPreview(null)}
+        />
+      )}
     </div>
   );
 };

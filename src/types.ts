@@ -360,6 +360,40 @@ export const BUILDING_AGE_OPTIONS: BuildingAgeOption[] = [
   '20+ Years',
 ];
 
+export const APARTMENT_UNIT_TYPES = ['Simplex', 'Duplex', 'Triplex', 'Penthouse'] as const;
+export type ApartmentUnitType = (typeof APARTMENT_UNIT_TYPES)[number];
+
+export const PENTHOUSE_UNIT_TYPES = [
+  'Simplex Penthouse',
+  'Duplex Penthouse',
+  'Triplex Penthouse',
+] as const;
+export type PenthouseUnitType = (typeof PENTHOUSE_UNIT_TYPES)[number];
+
+export const PROJECT_IMAGE_CATEGORIES = [
+  'Amenities',
+  'Interior',
+  'Sample House',
+  'Elevation',
+] as const;
+export type ProjectImageCategory = (typeof PROJECT_IMAGE_CATEGORIES)[number];
+
+export const PROJECT_DOC_TYPES = ['brochure', 'fact_sheet'] as const;
+export type ProjectDocType = (typeof PROJECT_DOC_TYPES)[number];
+
+export const MAX_PROJECT_PDF_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
+
+export interface ProjectDocumentMeta {
+  doc_id: string;
+  doc_type: ProjectDocType;
+  file_name: string;
+  file_size: number;
+  mime_type: 'application/pdf';
+  chunk_count: number;
+  uploaded_by: string;
+  uploaded_at: string;
+}
+
 function ordinalFloorLabel(n: number): string {
   if (n === 0) return 'Ground Floor';
   const mod100 = n % 100;
@@ -410,6 +444,10 @@ export interface ProjectApartmentConfigRow {
   id: string;
   block: string;
   bhk: string;
+  unit_type?: ApartmentUnitType | null;
+  penthouse_type?: PenthouseUnitType | null;
+  terrace_area?: number | null;
+  terrace_uom?: InventoryAreaUom | null;
   size: number;
   size_type?: InventorySizeType | null;
   uom: InventoryAreaUom;
@@ -455,6 +493,7 @@ export interface InventoryImageRecord {
   id: string;
   parent_id: string;
   data_url: string;
+  image_category?: ProjectImageCategory | null;
   caption: string | null;
   sort_order: number;
   uploaded_by: string;
@@ -477,6 +516,7 @@ export interface ProjectRecord {
   rera_registered: boolean;
   rera_number: string | null;
   loading_factor: number | null;
+  total_phases: number | null;
   total_towers: number | null;
   total_blocks: number | null;
   total_floors: number | null;
@@ -507,6 +547,8 @@ export interface ProjectRecord {
   commercial_pricing: ProjectCommercialPricingRow[];
   image_count: number;
   cover_image_url: string | null;
+  brochure_doc: ProjectDocumentMeta | null;
+  fact_sheet_doc: ProjectDocumentMeta | null;
   remarks: string | null;
   created_by: string;
   created_by_name?: string;

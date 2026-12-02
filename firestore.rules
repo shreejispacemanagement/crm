@@ -484,16 +484,31 @@ service cloud.firestore {
           'id', 'project_code', 'project_name', 'developer_name', 'project_land_area', 'project_land_area_uom',
           'project_type', 'property_subtype', 'apartment_category', 'project_status', 'possession_date',
           'building_age', 'rera_registered', 'rera_number', 'loading_factor',
-          'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
+          'total_phases', 'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
           'architect_names', 'locality',
           'google_map_location', 'developer_contacts', 'apartment_configs', 'showroom_configs',
           'construction_compulsory', 'min_plot_area', 'max_plot_area', 'plot_area_uom',
           'min_construction_area', 'max_construction_area', 'construction_area_uom',
           'bhk_range_min', 'bhk_range_max', 'commercial_floor_from', 'commercial_floor_to',
           'commercial_min_size', 'commercial_max_size', 'commercial_size_type', 'commercial_size_uom',
-          'residential_pricing', 'commercial_pricing', 'image_count', 'cover_image_url', 'remarks',
+          'residential_pricing', 'commercial_pricing', 'image_count', 'cover_image_url',
+          'brochure_doc', 'fact_sheet_doc', 'remarks',
           'created_by', 'created_by_name', 'is_deleted', 'deleted_at', 'deleted_by', 'createdAt', 'updatedAt'
         ]);
+    }
+
+    function isValidProjectDocMeta(docMap) {
+      return docMap is map
+        && docMap.keys().hasAll(['doc_id', 'doc_type', 'file_name', 'file_size', 'mime_type', 'chunk_count', 'uploaded_by', 'uploaded_at'])
+        && docMap.keys().hasOnly(['doc_id', 'doc_type', 'file_name', 'file_size', 'mime_type', 'chunk_count', 'uploaded_by', 'uploaded_at'])
+        && isValidId(docMap.doc_id)
+        && docMap.doc_type in ['brochure', 'fact_sheet']
+        && docMap.file_name is string && docMap.file_name.size() >= 1 && docMap.file_name.size() <= 240
+        && docMap.file_size is number && docMap.file_size > 0 && docMap.file_size <= 52428800
+        && docMap.mime_type == 'application/pdf'
+        && docMap.chunk_count is number && docMap.chunk_count >= 1 && docMap.chunk_count <= 105
+        && docMap.uploaded_by is string && docMap.uploaded_by.size() >= 1 && docMap.uploaded_by.size() <= 128
+        && docMap.uploaded_at is string && docMap.uploaded_at.size() >= 10 && docMap.uploaded_at.size() <= 64;
     }
 
     function isValidProject(data, projectId) {
@@ -513,6 +528,7 @@ service cloud.firestore {
         && data.rera_registered is bool
         && isOptionalString(data, 'rera_number', 120)
         && isOptionalNumber(data, 'loading_factor')
+        && (!('total_phases' in data) || data.total_phases == null || (data.total_phases is number && data.total_phases >= 0))
         && (!('total_towers' in data) || data.total_towers == null || (data.total_towers is number && data.total_towers >= 0))
         && (!('total_blocks' in data) || data.total_blocks == null || (data.total_blocks is number && data.total_blocks >= 0))
         && (!('total_floors' in data) || data.total_floors == null || (data.total_floors is number && data.total_floors >= 0))
@@ -543,6 +559,8 @@ service cloud.firestore {
         && isMapList(data, 'commercial_pricing', 0, 100)
         && data.image_count is number && data.image_count >= 0 && data.image_count <= 50
         && isOptionalString(data, 'cover_image_url', 150000)
+        && (!('brochure_doc' in data) || data.brochure_doc == null || isValidProjectDocMeta(data.brochure_doc))
+        && (!('fact_sheet_doc' in data) || data.fact_sheet_doc == null || isValidProjectDocMeta(data.fact_sheet_doc))
         && isOptionalString(data, 'remarks', 2000)
         && data.created_by is string && data.created_by.size() >= 1 && data.created_by.size() <= 128
         && isOptionalString(data, 'created_by_name', 120)
@@ -638,12 +656,39 @@ service cloud.firestore {
 
     function isValidInventoryImage(data, imageId, parentId) {
       return data.keys().hasAll(['id', 'parent_id', 'data_url', 'sort_order', 'uploaded_by', 'createdAt'])
-        && data.keys().hasOnly(['id', 'parent_id', 'data_url', 'caption', 'sort_order', 'uploaded_by', 'createdAt'])
+        && data.keys().hasOnly(['id', 'parent_id', 'data_url', 'image_category', 'caption', 'sort_order', 'uploaded_by', 'createdAt'])
         && data.id == imageId
         && data.parent_id == parentId
         && data.data_url is string && data.data_url.size() >= 10 && data.data_url.size() <= 350000
+        && (!('image_category' in data) || data.image_category == null || data.image_category in ['Amenities', 'Interior', 'Sample House', 'Elevation'])
         && isOptionalString(data, 'caption', 200)
         && data.sort_order is number && data.sort_order >= 0
+        && data.uploaded_by is string && data.uploaded_by.size() >= 1 && data.uploaded_by.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProjectDocument(data, docId, projectId) {
+      return data.keys().hasAll(['id', 'parent_id', 'doc_type', 'file_name', 'file_size', 'mime_type', 'chunk_count', 'uploaded_by', 'createdAt'])
+        && data.keys().hasOnly(['id', 'parent_id', 'doc_type', 'file_name', 'file_size', 'mime_type', 'chunk_count', 'uploaded_by', 'createdAt'])
+        && data.id == docId
+        && data.parent_id == projectId
+        && data.doc_type in ['brochure', 'fact_sheet']
+        && data.file_name is string && data.file_name.size() >= 1 && data.file_name.size() <= 240
+        && data.file_size is number && data.file_size > 0 && data.file_size <= 52428800
+        && data.mime_type == 'application/pdf'
+        && data.chunk_count is number && data.chunk_count >= 1 && data.chunk_count <= 105
+        && data.uploaded_by is string && data.uploaded_by.size() >= 1 && data.uploaded_by.size() <= 128
+        && data.createdAt == request.time;
+    }
+
+    function isValidProjectDocumentChunk(data, chunkId, docId, projectId) {
+      return data.keys().hasAll(['id', 'parent_id', 'doc_id', 'chunk_index', 'data_b64', 'uploaded_by', 'createdAt'])
+        && data.keys().hasOnly(['id', 'parent_id', 'doc_id', 'chunk_index', 'data_b64', 'uploaded_by', 'createdAt'])
+        && data.id == chunkId
+        && data.parent_id == projectId
+        && data.doc_id == docId
+        && data.chunk_index is number && data.chunk_index >= 0 && data.chunk_index <= 104
+        && data.data_b64 is string && data.data_b64.size() >= 1 && data.data_b64.size() <= 750000
         && data.uploaded_by is string && data.uploaded_by.size() >= 1 && data.uploaded_by.size() <= 128
         && data.createdAt == request.time;
     }
@@ -1056,7 +1101,7 @@ service cloud.firestore {
               'construction_area_uom', 'bhk_range_min', 'bhk_range_max', 'commercial_floor_from',
               'commercial_floor_to', 'commercial_min_size', 'commercial_max_size',
               'commercial_size_type', 'commercial_size_uom', 'residential_pricing', 'commercial_pricing',
-              'image_count', 'cover_image_url', 'remarks', 'updatedAt'
+              'image_count', 'cover_image_url', 'brochure_doc', 'fact_sheet_doc', 'remarks', 'updatedAt'
             ])
           )
         );
@@ -1071,13 +1116,68 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveUser())
           && isValidInventoryImage(incoming(), imageId, projectId)
           && incoming().uploaded_by == request.auth.uid
+          && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/projects/$(projectId));
+        allow update: if isValidId(projectId)
+          && isValidId(imageId)
+          && (isSuperAdmin() || isActiveUser())
+          && isValidInventoryImage(incoming(), imageId, projectId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['image_category', 'caption'])
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && (
+            isSuperAdmin()
+            || get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false
+          );
         allow delete: if isValidId(projectId)
           && isValidId(imageId)
           && (
             isSuperAdmin()
             || (isActiveUser() && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false)
           );
+      }
+
+      match /documents/{docId} {
+        allow get, list: if isValidId(projectId) && (
+          isSuperAdmin()
+          || (isActiveUser() && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false)
+        );
+        allow create: if isValidId(projectId)
+          && isValidId(docId)
+          && (isSuperAdmin() || isActiveUser())
+          && isValidProjectDocument(incoming(), docId, projectId)
+          && incoming().uploaded_by == request.auth.uid
+          && exists(/databases/$(database)/documents/projects/$(projectId))
+          && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false;
+        allow delete: if isValidId(projectId)
+          && isValidId(docId)
+          && (
+            isSuperAdmin()
+            || (isActiveUser() && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false)
+          );
+
+        match /chunks/{chunkId} {
+          allow get, list: if isValidId(projectId) && isValidId(docId) && (
+            isSuperAdmin()
+            || (isActiveUser() && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false)
+          );
+          allow create: if isValidId(projectId)
+            && isValidId(docId)
+            && isValidId(chunkId)
+            && (isSuperAdmin() || isActiveUser())
+            && isValidProjectDocumentChunk(incoming(), chunkId, docId, projectId)
+            && incoming().uploaded_by == request.auth.uid
+            && exists(/databases/$(database)/documents/projects/$(projectId))
+            && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false
+            && exists(/databases/$(database)/documents/projects/$(projectId)/documents/$(docId));
+          allow delete: if isValidId(projectId)
+            && isValidId(docId)
+            && isValidId(chunkId)
+            && (
+              isSuperAdmin()
+              || (isActiveUser() && get(/databases/$(database)/documents/projects/$(projectId)).data.is_deleted == false)
+            );
+        }
       }
     }
 
@@ -1129,6 +1229,7 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveUser())
           && isValidInventoryImage(incoming(), imageId, propertyId)
           && incoming().uploaded_by == request.auth.uid
+          && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/properties/$(propertyId));
         allow delete: if isValidId(propertyId)
           && isValidId(imageId)

@@ -340,17 +340,30 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     if (unitSubtype === 'Apartments') {
       return selectedProject.apartment_configs
         .filter((c) => (!block || c.block === block) && (!bhkConfig || c.bhk === bhkConfig))
-        .map((c) => ({
-          id: c.id,
-          label: `Block ${c.block} · ${c.bhk} · ${c.size.toLocaleString('en-IN')} ${c.uom}${
-            c.size_type ? ` (${c.size_type})` : ''
-          }`,
-          value: c.size,
-          size_type: c.size_type || null,
-          uom: c.uom,
-          block: c.block,
-          bhk: c.bhk,
-        }));
+        .map((c) => {
+          const unitLabel =
+            c.unit_type === 'Penthouse'
+              ? [
+                  c.penthouse_type || 'Penthouse',
+                  c.terrace_area
+                    ? `Terrace ${c.terrace_area.toLocaleString('en-IN')} ${c.terrace_uom || c.uom}`
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              : c.unit_type || '';
+          return {
+            id: c.id,
+            label: `Block ${c.block} · ${c.bhk}${unitLabel ? ` · ${unitLabel}` : ''} · ${c.size.toLocaleString('en-IN')} ${c.uom}${
+              c.size_type ? ` (${c.size_type})` : ''
+            }`,
+            value: c.size,
+            size_type: c.size_type || null,
+            uom: c.uom,
+            block: c.block,
+            bhk: c.bhk,
+          };
+        });
     }
     if (unitSubtype === 'Showrooms' && selectedProject.showroom_configs.length > 0) {
       return selectedProject.showroom_configs

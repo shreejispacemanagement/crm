@@ -1,7 +1,10 @@
 import {
   ArrowLeft,
   Building2,
+  Download,
   Edit3,
+  Eye,
+  FileText,
   Image as ImageIcon,
   Layers,
   MapPin,
@@ -12,15 +15,21 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, formatAmountInWords, formatDateOnly, formatINR } from '../lib/api.ts';
-import type {
-  InventoryImageRecord,
-  MasterItem,
-  ProjectRecord,
-  PropertyRecord,
-  UserProfile,
+import { fetchProjectPdfBlob, formatPdfFileSize } from '../lib/inventoryService.ts';
+import {
+  PROJECT_IMAGE_CATEGORIES,
+  type InventoryImageRecord,
+  type MasterItem,
+  type ProjectDocType,
+  type ProjectDocumentMeta,
+  type ProjectImageCategory,
+  type ProjectRecord,
+  type PropertyRecord,
+  type UserProfile,
 } from '../types.ts';
 import { ProjectFormModal } from './ProjectFormModal.tsx';
 import { ProjectMapPicker } from './ProjectMapPicker.tsx';
+import { ProjectPdfPreviewModal } from './ProjectPdfPreviewModal.tsx';
 
 interface ProjectDetailViewProps {
   projectId: string;
@@ -49,6 +58,21 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   const [showEdit, setShowEdit] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [activeImageTab, setActiveImageTab] = useState<'All' | ProjectImageCategory>('All');
+  const [loadingDocType, setLoadingDocType] = useState<ProjectDocType | null>(null);
+  const [pdfPreview, setPdfPreview] = useState<{
+    title: string;
+    fileName: string;
+    blobUrl: string;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pdfPreview?.blobUrl) {
+        URL.revokeObjectURL(pdfPreview.blobUrl);
+      }
+    };
+  }, [pdfPreview]);
 
   const loadDetail = useCallback(async () => {
     setLoading(true);
@@ -86,6 +110,49 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
       setConfirmDelete(false);
     } finally {
       setDeleting(false);
+    }
+  };
+
+  const handleViewPdf = async (docType: ProjectDocType, meta: ProjectDocumentMeta) => {
+    if (!project) return;
+    setError(null);
+    setLoadingDocType(docType);
+    try {
+      const blob = await fetchProjectPdfBlob(project.id, meta);
+      const blobUrl = URL.createObjectURL(blob);
+      setPdfPreview((prev) => {
+        if (prev?.blobUrl) URL.revokeObjectURL(prev.blobUrl);
+        return {
+          title: docType === 'brochure' ? 'Project Brochure' : 'Project Fact Sheet',
+          fileName: meta.file_name,
+          blobUrl,
+        };
+      });
+    } catch (err) {
+      setError((err as Error).message || 'Unable to open PDF preview.');
+    } finally {
+      setLoadingDocType(null);
+    }
+  };
+
+  const handleDownloadPdf = async (docType: ProjectDocType, meta: ProjectDocumentMeta) => {
+    if (!project) return;
+    setError(null);
+    setLoadingDocType(docType);
+    try {
+      const blob = await fetchProjectPdfBlob(project.id, meta);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = meta.file_name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to download PDF.');
+    } finally {
+      setLoadingDocType(null);
     }
   };
 
@@ -253,39 +320,64 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           </div>
         </div>
 
-        {/* Tower, Block, Floor, Unit & Basement Metrics */}
-        <div className="mt-4 grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
-            <div className="text-[10px] uppercase text-[#737373]">Total Towers</div>
-            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
-              {project.total_towers !== null && project.total_towers !== undefined ? project.total_towers : '—'}
+        {/* Phase, Tower, Block, Floor, Unit & Basement Metrics */}
+        {(() => {
+          const isBungalowOrWeekend =
+            project.project_type === 'Residential' &&
+            (project.property_subtype === 'Bungalows' || project.property_subtype === 'Weekend Homes');
+          return (
+            <div
+              className={`mt-4 grid gap-3 text-xs ${
+                isBungalowOrWeekend
+                  ? 'grid-cols-2 sm:grid-cols-2 max-w-md'
+                  : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-6'
+              }`}
+            >
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+                <div className="text-[10px] uppercase text-[#737373]">Total Phases</div>
+                <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                  {project.total_phases !== null && project.total_phases !== undefined ? project.total_phases : '—'}
+                </div>
+              </div>
+              {!isBungalowOrWeekend && (
+                <>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+                    <div className="text-[10px] uppercase text-[#737373]">Total Towers</div>
+                    <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                      {project.total_towers !== null && project.total_towers !== undefined ? project.total_towers : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+                    <div className="text-[10px] uppercase text-[#737373]">Total Blocks</div>
+                    <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                      {project.total_blocks !== null && project.total_blocks !== undefined ? project.total_blocks : '—'}
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+                    <div className="text-[10px] uppercase text-[#737373]">Total Floors</div>
+                    <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                      {project.total_floors !== null && project.total_floors !== undefined ? project.total_floors : '—'}
+                    </div>
+                  </div>
+                </>
+              )}
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+                <div className="text-[10px] uppercase text-[#737373]">Total Units</div>
+                <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                  {project.total_units !== null && project.total_units !== undefined ? project.total_units : '—'}
+                </div>
+              </div>
+              {!isBungalowOrWeekend && (
+                <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+                  <div className="text-[10px] uppercase text-[#737373]">Basement Floors</div>
+                  <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                    {project.basement_floors !== null && project.basement_floors !== undefined ? project.basement_floors : '—'}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
-            <div className="text-[10px] uppercase text-[#737373]">Total Blocks</div>
-            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
-              {project.total_blocks !== null && project.total_blocks !== undefined ? project.total_blocks : '—'}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
-            <div className="text-[10px] uppercase text-[#737373]">Total Floors</div>
-            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
-              {project.total_floors !== null && project.total_floors !== undefined ? project.total_floors : '—'}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
-            <div className="text-[10px] uppercase text-[#737373]">Total Units</div>
-            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
-              {project.total_units !== null && project.total_units !== undefined ? project.total_units : '—'}
-            </div>
-          </div>
-          <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 px-3 py-2 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
-            <div className="text-[10px] uppercase text-[#737373]">Basement Floors</div>
-            <div className="mt-0.5 font-semibold font-mono-tabular text-[#16273A] dark:text-white">
-              {project.basement_floors !== null && project.basement_floors !== undefined ? project.basement_floors : '—'}
-            </div>
-          </div>
-        </div>
+          );
+        })()}
 
         {/* RERA & Architects */}
         <div className="mt-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] flex flex-wrap items-center gap-4 text-xs">
@@ -341,6 +433,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                     <tr>
                       <th className="px-3 py-2 text-left">Block</th>
                       <th className="px-3 py-2 text-left">BHK</th>
+                      <th className="px-3 py-2 text-left">Unit Type</th>
                       <th className="px-3 py-2 text-right">Exact Size</th>
                     </tr>
                   </thead>
@@ -349,6 +442,29 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                       <tr key={cfg.id}>
                         <td className="px-3 py-2 font-medium">{cfg.block}</td>
                         <td className="px-3 py-2">{cfg.bhk}</td>
+                        <td className="px-3 py-2">
+                          {cfg.unit_type === 'Penthouse' ? (
+                            <div className="space-y-0.5">
+                              <span className="inline-block rounded bg-[#FBF6EE] px-1.5 py-0.5 text-[10px] font-semibold text-[#16273A] dark:bg-[#2A2318] dark:text-[#C99B56]">
+                                Penthouse
+                              </span>
+                              {cfg.penthouse_type && (
+                                <div className="text-[11px] font-medium text-[#525252] dark:text-[#D4D4D4]">
+                                  {cfg.penthouse_type}
+                                </div>
+                              )}
+                              {cfg.terrace_area ? (
+                                <div className="text-[11px] font-mono-tabular text-[#737373] dark:text-[#A3A3A3]">
+                                  Terrace: {cfg.terrace_area.toLocaleString('en-IN')} {cfg.terrace_uom || cfg.uom}
+                                </div>
+                              ) : null}
+                            </div>
+                          ) : cfg.unit_type ? (
+                            <span className="font-medium text-[#16273A] dark:text-white">{cfg.unit_type}</span>
+                          ) : (
+                            <span className="text-[#737373]">—</span>
+                          )}
+                        </td>
                         <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
                           {cfg.size.toLocaleString('en-IN')} {cfg.uom}
                           {cfg.size_type ? ` · ${cfg.size_type}` : ''}
@@ -566,7 +682,91 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         </div>
       </div>
 
-      {/* Project Images (Strictly Project-level only) */}
+      {/* Project Documents (Brochure & Fact Sheet PDFs, max 50 MB) */}
+      <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <FileText className="h-4 w-4 text-[#C99B56]" />
+            <h2 className="text-sm font-bold text-[#16273A] dark:text-white">
+              Project Documents (Brochure & Fact Sheet)
+            </h2>
+          </div>
+          <span className="rounded bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-0.5 text-[10px] font-medium text-[#737373] dark:bg-[#0C141E] dark:border-[#1E3349]">
+            PDF Only · Max 50 MB per file
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {([
+            {
+              docType: 'brochure' as ProjectDocType,
+              label: 'Project Brochure',
+              meta: project.brochure_doc || null,
+            },
+            {
+              docType: 'fact_sheet' as ProjectDocType,
+              label: 'Project Fact Sheet',
+              meta: project.fact_sheet_doc || null,
+            },
+          ]).map(({ docType, label, meta }) => {
+            const isBusy = loadingDocType === docType;
+            return (
+              <div
+                key={docType}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 p-3.5 dark:border-[#1E3349] dark:bg-[#0C141E]/60"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#16273A] text-[#C99B56] dark:bg-[#1E3349]">
+                    <FileText className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#16273A] dark:text-white">{label}</div>
+                    {meta ? (
+                      <div className="truncate text-[11px] text-[#525252] dark:text-[#A3A3A3]">
+                        {meta.file_name} · {formatPdfFileSize(meta.file_size)}
+                        {meta.uploaded_at ? ` · ${formatDateOnly(meta.uploaded_at)}` : ''}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-[#737373]">Not uploaded yet</div>
+                    )}
+                  </div>
+                </div>
+
+                {meta ? (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleViewPdf(docType, meta)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] disabled:opacity-50 dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                    >
+                      <Eye className="h-3 w-3" /> {isBusy ? 'Loading...' : 'View'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleDownloadPdf(docType, meta)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#C99B56] px-2.5 py-1.5 text-[11px] font-semibold text-[#16273A] hover:bg-[#B88B43] disabled:opacity-50"
+                    >
+                      <Download className="h-3 w-3" /> Download
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowEdit(true)}
+                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-[#C99B56]"
+                  >
+                    Upload PDF
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Project Images (Strictly Project-level only, Categorized) */}
       <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -580,24 +780,76 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           </span>
         </div>
 
+        {images.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(['All', ...PROJECT_IMAGE_CATEGORIES] as const).map((tab) => {
+              const count =
+                tab === 'All'
+                  ? images.length
+                  : images.filter((img) => img.image_category === tab).length;
+              const active = activeImageTab === tab;
+              return (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setActiveImageTab(tab)}
+                  className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                    active
+                      ? 'border-[#16273A] bg-[#16273A] text-white dark:border-[#C99B56] dark:bg-[#C99B56] dark:text-[#16273A]'
+                      : 'border-[#E2E8F0] bg-[#F8FAFC] text-[#525252] hover:border-[#C99B56] dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-[#D4D4D4]'
+                  }`}
+                >
+                  {tab} ({count})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {images.length === 0 ? (
           <p className="text-xs text-[#737373]">No project images uploaded yet.</p>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-            {images.map((img) => (
-              <div
-                key={img.id}
-                className="rounded-xl border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#0C141E]"
-              >
-                <img src={img.data_url} alt={img.caption || project.project_name} className="h-36 w-full object-cover" />
-                {img.caption && (
-                  <div className="px-2.5 py-1.5 text-[11px] font-medium truncate text-[#525252] dark:text-[#D4D4D4]">
-                    {img.caption}
+          (() => {
+            const visibleImages =
+              activeImageTab === 'All'
+                ? images
+                : images.filter((img) => img.image_category === activeImageTab);
+            if (visibleImages.length === 0) {
+              return (
+                <p className="text-xs text-[#737373]">
+                  No images uploaded under {activeImageTab} yet.
+                </p>
+              );
+            }
+            return (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+                {visibleImages.map((img) => (
+                  <div
+                    key={img.id}
+                    className="rounded-xl border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#0C141E]"
+                  >
+                    <img
+                      src={img.data_url}
+                      alt={img.caption || img.image_category || project.project_name}
+                      className="h-36 w-full object-cover"
+                    />
+                    <div className="px-2.5 py-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="rounded bg-[#FBF6EE] px-1.5 py-0.5 text-[10px] font-semibold text-[#16273A] dark:bg-[#2A2318] dark:text-[#C99B56]">
+                          {img.image_category || 'General'}
+                        </span>
+                      </div>
+                      {img.caption && (
+                        <div className="text-[11px] font-medium truncate text-[#525252] dark:text-[#D4D4D4]">
+                          {img.caption}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
+                ))}
               </div>
-            ))}
-          </div>
+            );
+          })()
         )}
       </div>
 
@@ -693,6 +945,23 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
             loadDetail();
             onMutated();
           }}
+        />
+      )}
+
+      {pdfPreview && (
+        <ProjectPdfPreviewModal
+          title={pdfPreview.title}
+          fileName={pdfPreview.fileName}
+          blobUrl={pdfPreview.blobUrl}
+          onDownload={() => {
+            const a = document.createElement('a');
+            a.href = pdfPreview.blobUrl;
+            a.download = pdfPreview.fileName;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          }}
+          onClose={() => setPdfPreview(null)}
         />
       )}
     </div>

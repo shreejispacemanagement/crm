@@ -14,24 +14,34 @@ import {
 } from 'firebase/firestore';
 import { sanitizeSafeHttpUrl } from './googleMapsLink.ts';
 import {
+  APARTMENT_UNIT_TYPES,
   BUILDING_AGE_OPTIONS,
   INVENTORY_AREA_UOMS,
   INVENTORY_RATE_UOMS,
   INVENTORY_SIZE_TYPES,
+  MAX_PROJECT_PDF_SIZE_BYTES,
+  PENTHOUSE_UNIT_TYPES,
+  PROJECT_DOC_TYPES,
+  PROJECT_IMAGE_CATEGORIES,
   PROJECT_STATUS_OPTIONS,
   PROJECT_SUBTYPES_BY_TYPE,
   PROPERTY_AVAILABILITY_STATUSES,
   PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
   type ApartmentCategory,
+  type ApartmentUnitType,
   type BuildingAgeOption,
   type InventoryAreaUom,
   type InventoryImageRecord,
   type InventoryRateUom,
   type InventorySizeType,
+  type PenthouseUnitType,
   type ProjectApartmentConfigRow,
   type ProjectCommercialPricingRow,
   type ProjectDeveloperContact,
+  type ProjectDocType,
+  type ProjectDocumentMeta,
+  type ProjectImageCategory,
   type ProjectMapLocation,
   type ProjectRecord,
   type ProjectResidentialPricingRow,
@@ -100,6 +110,55 @@ function asRateUomOrNull(val: unknown): InventoryRateUom | null {
   return INVENTORY_RATE_UOMS.includes(s as InventoryRateUom) ? (s as InventoryRateUom) : null;
 }
 
+function asApartmentUnitTypeOrNull(val: unknown): ApartmentUnitType | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return APARTMENT_UNIT_TYPES.includes(s as ApartmentUnitType) ? (s as ApartmentUnitType) : null;
+}
+
+function asPenthouseUnitTypeOrNull(val: unknown): PenthouseUnitType | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return PENTHOUSE_UNIT_TYPES.includes(s as PenthouseUnitType) ? (s as PenthouseUnitType) : null;
+}
+
+function asProjectImageCategoryOrNull(val: unknown): ProjectImageCategory | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return PROJECT_IMAGE_CATEGORIES.includes(s as ProjectImageCategory) ? (s as ProjectImageCategory) : null;
+}
+
+function mapProjectDocMeta(raw: unknown): ProjectDocumentMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const docId = String(r.doc_id || '').trim();
+  const docType = String(r.doc_type || '').trim() as ProjectDocType;
+  const fileName = String(r.file_name || '').trim();
+  const fileSize = Number(r.file_size || 0);
+  const chunkCount = Number(r.chunk_count || 0);
+  if (
+    !docId ||
+    !PROJECT_DOC_TYPES.includes(docType) ||
+    !fileName ||
+    !Number.isFinite(fileSize) ||
+    fileSize <= 0 ||
+    !Number.isFinite(chunkCount) ||
+    chunkCount <= 0
+  ) {
+    return null;
+  }
+  return {
+    doc_id: docId,
+    doc_type: docType,
+    file_name: fileName,
+    file_size: fileSize,
+    mime_type: 'application/pdf',
+    chunk_count: chunkCount,
+    uploaded_by: String(r.uploaded_by || ''),
+    uploaded_at: String(r.uploaded_at || ''),
+  };
+}
+
 function extractCodeSeq(val: string, prefix: 'PRJ' | 'PRP'): number {
   const re = new RegExp(`^${prefix}[_-](\\d+)$`, 'i');
   const m = re.exec(val.trim());
@@ -111,6 +170,7 @@ export function mapInventoryImageDoc(id: string, data: Record<string, unknown>):
     id,
     parent_id: String(data.parent_id || ''),
     data_url: String(data.data_url || ''),
+    image_category: asProjectImageCategoryOrNull(data.image_category),
     caption: data.caption ? String(data.caption) : null,
     sort_order: Number(data.sort_order || 0),
     uploaded_by: String(data.uploaded_by || ''),
@@ -156,6 +216,7 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
     rera_registered: Boolean(data.rera_registered),
     rera_number: data.rera_number ? String(data.rera_number) : null,
     loading_factor: toFiniteNumberOrNull(data.loading_factor),
+    total_phases: toFiniteNumberOrNull(data.total_phases),
     total_towers: toFiniteNumberOrNull(data.total_towers),
     total_blocks: toFiniteNumberOrNull(data.total_blocks),
     total_floors: toFiniteNumberOrNull(data.total_floors),
@@ -168,7 +229,24 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
       ? (data.developer_contacts as ProjectDeveloperContact[])
       : [],
     apartment_configs: Array.isArray(data.apartment_configs)
-      ? (data.apartment_configs as ProjectApartmentConfigRow[])
+      ? (data.apartment_configs as Record<string, unknown>[]).map((row) => {
+          const unitType = asApartmentUnitTypeOrNull(row.unit_type);
+          const penthouseType = unitType === 'Penthouse' ? asPenthouseUnitTypeOrNull(row.penthouse_type) : null;
+          const terraceArea = unitType === 'Penthouse' ? toFiniteNumberOrNull(row.terrace_area) : null;
+          const terraceUom = unitType === 'Penthouse' ? asAreaUomOrNull(row.terrace_uom) : null;
+          return {
+            id: String(row.id || ''),
+            block: String(row.block || ''),
+            bhk: String(row.bhk || ''),
+            unit_type: unitType,
+            penthouse_type: penthouseType,
+            terrace_area: terraceArea,
+            terrace_uom: terraceUom,
+            size: Number(row.size || 0),
+            size_type: asSizeTypeOrNull(row.size_type) || 'Carpet',
+            uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
+          };
+        })
       : [],
     showroom_configs: Array.isArray(data.showroom_configs)
       ? (data.showroom_configs as ProjectShowroomConfigRow[])
@@ -197,6 +275,8 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
       : [],
     image_count: Number(data.image_count || 0),
     cover_image_url: data.cover_image_url ? String(data.cover_image_url) : null,
+    brochure_doc: mapProjectDocMeta(data.brochure_doc),
+    fact_sheet_doc: mapProjectDocMeta(data.fact_sheet_doc),
     remarks: data.remarks ? String(data.remarks) : null,
     created_by: String(data.created_by || ''),
     created_by_name: data.created_by_name ? String(data.created_by_name) : undefined,
@@ -470,11 +550,16 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     return n;
   };
 
-  const totalTowers = parseProjectCount(body.total_towers, 'Total Towers');
-  const totalBlocks = parseProjectCount(body.total_blocks, 'Total Blocks');
-  const totalFloors = parseProjectCount(body.total_floors, 'Total Floors');
+  const isBungalowOrWeekend =
+    projectType === 'Residential' &&
+    (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes');
+
+  const totalPhases = parseProjectCount(body.total_phases, 'Total Phases');
+  const totalTowers = isBungalowOrWeekend ? null : parseProjectCount(body.total_towers, 'Total Towers');
+  const totalBlocks = isBungalowOrWeekend ? null : parseProjectCount(body.total_blocks, 'Total Blocks');
+  const totalFloors = isBungalowOrWeekend ? null : parseProjectCount(body.total_floors, 'Total Floors');
   const totalUnits = parseProjectCount(body.total_units, 'Total Units');
-  const basementFloors = parseProjectCount(body.basement_floors, 'Basement Floors');
+  const basementFloors = isBungalowOrWeekend ? null : parseProjectCount(body.basement_floors, 'Basement Floors');
 
   const architectNames = Array.isArray(body.architect_names)
     ? body.architect_names
@@ -560,6 +645,17 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         const r = raw as Record<string, unknown>;
         const block = String(r.block || '').trim().slice(0, 40);
         const bhk = String(r.bhk || '').trim().slice(0, 40);
+        const rawUnitType = r.unit_type ? String(r.unit_type).trim() : '';
+        let unitType: ApartmentUnitType | null = null;
+        if (rawUnitType) {
+          unitType = asApartmentUnitTypeOrNull(rawUnitType);
+          if (!unitType) {
+            throw new Error(`Invalid Unit Type "${rawUnitType}" in Apartment configuration row.`);
+          }
+        }
+        let penthouseType: PenthouseUnitType | null = null;
+        let terraceArea: number | null = null;
+        let terraceUom: InventoryAreaUom | null = null;
         const size = toFiniteNumberOrNull(r.size);
         const sizeType = asSizeTypeOrNull(r.size_type) || 'Carpet';
         const uom = asAreaUomOrNull(r.uom) || 'Sq. Ft.';
@@ -567,10 +663,28 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         if (!block || !bhk || size === null || size <= 0) {
           throw new Error('Each Apartment configuration row requires Block, BHK, exact Size (> 0), and UOM.');
         }
+        if (unitType === 'Penthouse') {
+          const rawPenthouse = r.penthouse_type ? String(r.penthouse_type).trim() : '';
+          penthouseType = asPenthouseUnitTypeOrNull(rawPenthouse);
+          if (!penthouseType) {
+            throw new Error(
+              `Penthouse Type (Simplex Penthouse, Duplex Penthouse, or Triplex Penthouse) is required when Unit Type is Penthouse.`
+            );
+          }
+          terraceArea = toFiniteNumberOrNull(r.terrace_area);
+          if (terraceArea === null || terraceArea <= 0) {
+            throw new Error('Terrace Area (> 0) is required when Unit Type is Penthouse.');
+          }
+          terraceUom = asAreaUomOrNull(r.terrace_uom) || uom;
+        }
         apartmentConfigs.push({
           id: r.id ? String(r.id).slice(0, 64) : uidGen('apt'),
           block,
           bhk,
+          unit_type: unitType,
+          penthouse_type: penthouseType,
+          terrace_area: terraceArea,
+          terrace_uom: terraceUom,
           size,
           size_type: sizeType,
           uom,
@@ -738,6 +852,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     rera_registered: reraRegistered,
     rera_number: reraNumber,
     loading_factor: loadingFactor,
+    total_phases: totalPhases,
     total_towers: totalTowers,
     total_blocks: totalBlocks,
     total_floors: totalFloors,
@@ -982,6 +1097,7 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
 interface IncomingImageInput {
   id?: string;
   data_url: string;
+  image_category?: ProjectImageCategory | null;
   caption?: string | null;
 }
 
@@ -992,10 +1108,255 @@ function parseIncomingImages(raw: unknown): IncomingImageInput[] {
     .map((item) => ({
       id: item.id ? String(item.id).slice(0, 64) : undefined,
       data_url: String(item.data_url || ''),
+      image_category: asProjectImageCategoryOrNull(item.image_category),
       caption: item.caption ? String(item.caption).trim().slice(0, 200) : null,
     }))
     .filter((img) => img.data_url.length >= 10 && img.data_url.length <= 350000)
     .slice(0, 50);
+}
+
+const PDF_CHUNK_RAW_BYTES = 512 * 1024; // 512 KB raw binary -> ~699 KB base64 chars (< 1 MiB Firestore doc cap)
+
+export function formatPdfFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2).replace(/\.?0+$/, '')} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+}
+
+function uint8ToBase64(bytes: Uint8Array): string {
+  const sliceLen = 0x4000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += sliceLen) {
+    const sub = bytes.subarray(i, Math.min(i + sliceLen, bytes.length));
+    let chunkStr = '';
+    for (let j = 0; j < sub.length; j += 1) {
+      chunkStr += String.fromCharCode(sub[j]);
+    }
+    binary += chunkStr;
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64: string): Uint8Array {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function validateProjectPdfFile(file: File, label = 'Document'): Promise<void> {
+  if (!file) throw new Error(`Please select a ${label} PDF file.`);
+  const lowerName = file.name.toLowerCase();
+  const isPdfType = file.type === 'application/pdf' || (!file.type && lowerName.endsWith('.pdf')) || lowerName.endsWith('.pdf');
+  if (!isPdfType) {
+    throw new Error(`${label} "${file.name}" must be a PDF (.pdf) file.`);
+  }
+  if (file.size <= 0) {
+    throw new Error(`${label} "${file.name}" is empty.`);
+  }
+  if (file.size > MAX_PROJECT_PDF_SIZE_BYTES) {
+    throw new Error(
+      `${label} "${file.name}" is ${formatPdfFileSize(file.size)}. Maximum allowed file size is 50 MB so storage does not overflow.`
+    );
+  }
+  const headerBytes = new Uint8Array(await file.slice(0, 5).arrayBuffer());
+  const headerText = String.fromCharCode(...headerBytes);
+  if (!headerText.startsWith('%PDF-')) {
+    throw new Error(`${label} "${file.name}" does not appear to be a valid PDF document.`);
+  }
+}
+
+async function deleteProjectDocumentRecords(projectId: string, docId: string): Promise<void> {
+  try {
+    const chunkSnap = await withFirestoreRetry(() =>
+      getDocs(collection(db, 'projects', projectId, 'documents', docId, 'chunks'))
+    );
+    const docsToDelete = chunkSnap.docs;
+    for (let i = 0; i < docsToDelete.length; i += 400) {
+      const batch = writeBatch(db);
+      for (const d of docsToDelete.slice(i, i + 400)) {
+        batch.delete(d.ref);
+      }
+      await withFirestoreRetry(() => batch.commit());
+    }
+    await withFirestoreRetry(() =>
+      deleteDoc(doc(db, 'projects', projectId, 'documents', docId))
+    );
+  } catch {
+    // non-fatal cleanup
+  }
+}
+
+export async function uploadProjectPdfDocument(params: {
+  projectId: string;
+  docType: ProjectDocType;
+  file: File;
+  user: UserProfile;
+  previousDocId?: string | null;
+  onProgress?: (pct: number) => void;
+}): Promise<ProjectDocumentMeta> {
+  const { projectId, docType, file, user, previousDocId, onProgress } = params;
+  const label = docType === 'brochure' ? 'Brochure' : 'Fact Sheet';
+  await ensureFirestoreOnline();
+  await validateProjectPdfFile(file, label);
+
+  const userUid = auth.currentUser?.uid || user.uid || user.id;
+  const docId = uidGen(docType === 'brochure' ? 'pdoc_br' : 'pdoc_fs');
+  const totalChunks = Math.max(1, Math.ceil(file.size / PDF_CHUNK_RAW_BYTES));
+  const safeFileName = file.name.trim().slice(0, 240) || `${docType}.pdf`;
+  const uploadedAtIso = new Date().toISOString();
+
+  onProgress?.(2);
+
+  try {
+    await withFirestoreRetry(() =>
+      setDoc(doc(db, 'projects', projectId, 'documents', docId), {
+        id: docId,
+        parent_id: projectId,
+        doc_type: docType,
+        file_name: safeFileName,
+        file_size: file.size,
+        mime_type: 'application/pdf',
+        chunk_count: totalChunks,
+        uploaded_by: userUid,
+        createdAt: serverTimestamp(),
+      })
+    );
+
+    const BATCH_CHUNKS = 8; // ~5.6 MB per batch commit (safely below 10 MiB limit)
+    for (let startIdx = 0; startIdx < totalChunks; startIdx += BATCH_CHUNKS) {
+      const endIdx = Math.min(startIdx + BATCH_CHUNKS, totalChunks);
+      const batch = writeBatch(db);
+
+      for (let idx = startIdx; idx < endIdx; idx += 1) {
+        const byteStart = idx * PDF_CHUNK_RAW_BYTES;
+        const byteEnd = Math.min(byteStart + PDF_CHUNK_RAW_BYTES, file.size);
+        const buf = await file.slice(byteStart, byteEnd).arrayBuffer();
+        const b64 = uint8ToBase64(new Uint8Array(buf));
+        const chunkId = `chk_${String(idx).padStart(4, '0')}`;
+        batch.set(doc(db, 'projects', projectId, 'documents', docId, 'chunks', chunkId), {
+          id: chunkId,
+          parent_id: projectId,
+          doc_id: docId,
+          chunk_index: idx,
+          data_b64: b64,
+          uploaded_by: userUid,
+          createdAt: serverTimestamp(),
+        });
+      }
+
+      await withFirestoreRetry(() => batch.commit());
+      onProgress?.(Math.min(95, Math.round((endIdx / totalChunks) * 95)));
+    }
+
+    const meta: ProjectDocumentMeta = {
+      doc_id: docId,
+      doc_type: docType,
+      file_name: safeFileName,
+      file_size: file.size,
+      mime_type: 'application/pdf',
+      chunk_count: totalChunks,
+      uploaded_by: userUid,
+      uploaded_at: uploadedAtIso,
+    };
+
+    const fieldKey = docType === 'brochure' ? 'brochure_doc' : 'fact_sheet_doc';
+    await withFirestoreRetry(() =>
+      updateDoc(doc(db, 'projects', projectId), {
+        [fieldKey]: meta,
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    if (previousDocId && previousDocId !== docId) {
+      await deleteProjectDocumentRecords(projectId, previousDocId);
+    }
+
+    await writeInventoryAudit({
+      entityType: 'project',
+      entityId: projectId,
+      actionType: `${label} Uploaded`,
+      fieldName: fieldKey,
+      newValue: `${safeFileName} (${formatPdfFileSize(file.size)})`,
+      user,
+    });
+
+    onProgress?.(100);
+    return meta;
+  } catch (error) {
+    await deleteProjectDocumentRecords(projectId, docId);
+    handleFirestoreError(error, OperationType.WRITE, `projects/${projectId}/documents/${docId}`);
+  }
+}
+
+export async function removeProjectPdfDocument(params: {
+  projectId: string;
+  docType: ProjectDocType;
+  docId?: string | null;
+  user: UserProfile;
+}): Promise<void> {
+  const { projectId, docType, docId, user } = params;
+  const label = docType === 'brochure' ? 'Brochure' : 'Fact Sheet';
+  const fieldKey = docType === 'brochure' ? 'brochure_doc' : 'fact_sheet_doc';
+  await ensureFirestoreOnline();
+  try {
+    await withFirestoreRetry(() =>
+      updateDoc(doc(db, 'projects', projectId), {
+        [fieldKey]: null,
+        updatedAt: serverTimestamp(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `projects/${projectId}`);
+  }
+  if (docId) {
+    await deleteProjectDocumentRecords(projectId, docId);
+  }
+  await writeInventoryAudit({
+    entityType: 'project',
+    entityId: projectId,
+    actionType: `${label} Removed`,
+    fieldName: fieldKey,
+    user,
+  });
+}
+
+export async function fetchProjectPdfBlob(
+  projectId: string,
+  meta: ProjectDocumentMeta,
+  onProgress?: (pct: number) => void
+): Promise<Blob> {
+  onProgress?.(10);
+  let docs;
+  try {
+    const snap = await withFirestoreRetry(() =>
+      getDocs(collection(db, 'projects', projectId, 'documents', meta.doc_id, 'chunks'))
+    );
+    docs = snap.docs;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `projects/${projectId}/documents/${meta.doc_id}/chunks`);
+  }
+
+  const ordered = docs
+    .map((d) => d.data() as { chunk_index?: number; data_b64?: string })
+    .sort((a, b) => Number(a.chunk_index || 0) - Number(b.chunk_index || 0));
+
+  if (ordered.length === 0) {
+    throw new Error(`No file data found for "${meta.file_name}".`);
+  }
+
+  onProgress?.(60);
+  const parts: BlobPart[] = ordered.map((row) => {
+    const bytes = base64ToUint8(String(row.data_b64 || ''));
+    const buf = new ArrayBuffer(bytes.byteLength);
+    new Uint8Array(buf).set(bytes);
+    return buf;
+  });
+  onProgress?.(100);
+  return new Blob(parts, { type: 'application/pdf' });
 }
 
 async function fetchEntityImages(collectionName: 'projects' | 'properties', parentId: string): Promise<InventoryImageRecord[]> {
@@ -1369,6 +1730,7 @@ export async function handleInventoryRequest<T = unknown>(
             id: imgId,
             parent_id: projectId,
             data_url: imagesInput[i].data_url,
+            image_category: imagesInput[i].image_category || null,
             caption: imagesInput[i].caption,
             sort_order: i,
             uploaded_by: userUid,
@@ -1389,10 +1751,16 @@ export async function handleInventoryRequest<T = unknown>(
       user,
     });
 
-    const freshSnap = await withFirestoreRetry(() => getDoc(doc(db, 'projects', projectId)));
+    const [freshSnap, createdImages] = await Promise.all([
+      withFirestoreRetry(() => getDoc(doc(db, 'projects', projectId))),
+      fetchEntityImages('projects', projectId),
+    ]);
     return {
       handled: true,
-      data: { project: mapProjectDoc(projectId, freshSnap.data() as Record<string, unknown>) } as T,
+      data: {
+        project: mapProjectDoc(projectId, freshSnap.data() as Record<string, unknown>),
+        images: createdImages,
+      } as T,
     };
   }
 
@@ -1440,9 +1808,28 @@ export async function handleInventoryRequest<T = unknown>(
         ? body.removed_image_ids.map((x) => String(x)).filter(Boolean)
         : [];
       const newImages = parseIncomingImages(body.new_images);
+      const updatedImages = Array.isArray(body.updated_images)
+        ? body.updated_images
+            .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object' && item.id))
+            .map((item) => ({
+              id: String(item.id).slice(0, 64),
+              image_category: asProjectImageCategoryOrNull(item.image_category),
+              caption: item.caption ? String(item.caption).trim().slice(0, 200) : null,
+            }))
+        : [];
 
       for (const remId of removedImageIds) {
         await deleteDoc(doc(db, 'projects', projectId, 'images', remId)).catch(() => {});
+      }
+
+      for (const upd of updatedImages) {
+        if (removedImageIds.includes(upd.id)) continue;
+        await withFirestoreRetry(() =>
+          updateDoc(doc(db, 'projects', projectId, 'images', upd.id), {
+            image_category: upd.image_category || null,
+            caption: upd.caption,
+          })
+        ).catch(() => {});
       }
 
       const existingRemaining = (await fetchEntityImages('projects', projectId)).filter(
@@ -1457,6 +1844,7 @@ export async function handleInventoryRequest<T = unknown>(
             id: imgId,
             parent_id: projectId,
             data_url: newImages[i].data_url,
+            image_category: newImages[i].image_category || null,
             caption: newImages[i].caption,
             sort_order: baseSort + i,
             uploaded_by: userUid,
