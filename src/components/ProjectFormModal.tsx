@@ -1,11 +1,15 @@
 import {
   Building2,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Download,
   Eye,
   FileText,
   Image as ImageIcon,
   MapPin,
   Plus,
+  Star,
   Trash2,
   Upload,
   X,
@@ -78,6 +82,7 @@ interface LocalImageDraft {
   caption: string;
   original_category?: ProjectImageCategory | '';
   original_caption?: string;
+  original_sort_order?: number;
 }
 
 interface LocalPdfDraft {
@@ -114,14 +119,20 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const isEdit = Boolean(initialProject);
   const formScrollRef = useRef<HTMLFormElement | null>(null);
   const [activeSection, setActiveSection] = useState<number>(1);
+  const [wizardMode, setWizardMode] = useState<'stepped' | 'all'>('stepped');
 
   const jumpToSection = (num: number) => {
     setActiveSection(num);
+    if (wizardMode === 'stepped') {
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     const el = formScrollRef.current?.querySelector(`[data-form-section="${num}"]`) as HTMLElement | null;
     if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const handleFormScroll = () => {
+    if (wizardMode === 'stepped') return;
     const container = formScrollRef.current;
     if (!container) return;
     const topOffset = container.getBoundingClientRect().top + 80;
@@ -296,7 +307,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
 
   // Project Images (kept separate from Property photos)
   const [images, setImages] = useState<LocalImageDraft[]>(() =>
-    initialImages.map((img) => ({
+    initialImages.map((img, idx) => ({
       id: img.id,
       isExisting: true,
       data_url: img.data_url,
@@ -304,6 +315,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       caption: img.caption || '',
       original_category: img.image_category || '',
       original_caption: img.caption || '',
+      original_sort_order: idx,
     }))
   );
   const [activeImageTab, setActiveImageTab] = useState<'All' | ProjectImageCategory>('All');
@@ -347,6 +359,64 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const isBungalowOrWeekend =
     projectType === 'Residential' &&
     (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes');
+
+  const stepCompletion = useMemo<Record<number, boolean>>(
+    () => ({
+      1: Boolean(
+        projectName.trim() &&
+          developerName.trim() &&
+          locality.trim() &&
+          (projectStatus === 'Ready to Move' || possessionDate) &&
+          (!reraRegistered || reraNumber.trim())
+      ),
+      2: Boolean(mapLocation),
+      3: developerContacts.some((c) => c.contact_person_name.trim() && c.mobile_number.trim()),
+      4:
+        apartmentConfigs.length > 0 ||
+        showroomConfigs.length > 0 ||
+        Boolean(
+          minPlotArea ||
+            maxPlotArea ||
+            minConstructionArea ||
+            maxConstructionArea ||
+            commercialMinSize ||
+            commercialMaxSize
+        ),
+      5: residentialPricing.length > 0 || commercialPricing.length > 0 || otherCharges.length > 0,
+      6: Boolean(
+        images.length > 0 ||
+          brochureDraft.pendingFile ||
+          (!brochureDraft.removeExisting && brochureDraft.existing) ||
+          factSheetDraft.pendingFile ||
+          (!factSheetDraft.removeExisting && factSheetDraft.existing)
+      ),
+    }),
+    [
+      projectName,
+      developerName,
+      locality,
+      projectStatus,
+      possessionDate,
+      reraRegistered,
+      reraNumber,
+      mapLocation,
+      developerContacts,
+      apartmentConfigs.length,
+      showroomConfigs.length,
+      minPlotArea,
+      maxPlotArea,
+      minConstructionArea,
+      maxConstructionArea,
+      commercialMinSize,
+      commercialMaxSize,
+      residentialPricing.length,
+      commercialPricing.length,
+      otherCharges.length,
+      images.length,
+      brochureDraft,
+      factSheetDraft,
+    ]
+  );
 
   const handleProjectTypeChange = (nextType: ProjectType) => {
     setProjectType(nextType);
@@ -415,6 +485,17 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     if (img.isExisting) {
       setRemovedImageIds((prev) => [...prev, img.id]);
     }
+  };
+
+  const handleSetCoverImage = (imgId: string) => {
+    setImages((prev) => {
+      const idx = prev.findIndex((item) => item.id === imgId);
+      if (idx <= 0) return prev;
+      const next = prev.slice();
+      const [picked] = next.splice(idx, 1);
+      next.unshift(picked);
+      return next;
+    });
   };
 
   const handleSelectPdf = async (docType: ProjectDocType, e: React.ChangeEvent<HTMLInputElement>) => {
@@ -511,32 +592,41 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     e.preventDefault();
     setError(null);
 
-    if (!projectName.trim()) return setError('Project Name is mandatory.');
-    if (!developerName.trim()) return setError('Developer Name is mandatory.');
-    if (!locality.trim()) return setError('Project Location (Locality) is mandatory.');
+    const failAtSection = (sectionNum: number, message: string) => {
+      setActiveSection(sectionNum);
+      setError(message);
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    if (!projectName.trim()) return failAtSection(1, 'Project Name is mandatory.');
+    if (!developerName.trim()) return failAtSection(1, 'Developer Name is mandatory.');
+    if (!locality.trim()) return failAtSection(1, 'Project Location (Locality) is mandatory.');
     if (projectStatus !== 'Ready to Move' && !possessionDate) {
-      return setError(`Possession Date is mandatory when Project Status is ${projectStatus}.`);
+      return failAtSection(1, `Possession Date is mandatory when Project Status is ${projectStatus}.`);
     }
     if (reraRegistered && !reraNumber.trim()) {
-      return setError('RERA Number is mandatory when RERA Registered is Yes.');
+      return failAtSection(1, 'RERA Number is mandatory when RERA Registered is Yes.');
     }
 
     if (projectType === 'Residential' && propertySubtype === 'Apartments') {
       for (const row of apartmentConfigs) {
         if (!row.block.trim() && !row.bhk.trim() && !row.size) continue;
         if (!row.unit_type) {
-          return setError(
+          return failAtSection(
+            4,
             `Select Unit Type (Simplex, Duplex, Triplex, or Penthouse) for Apartment row Block ${row.block || '?'} · ${row.bhk || ''}.`
           );
         }
         if (row.unit_type === 'Penthouse') {
           if (!row.penthouse_type) {
-            return setError(
+            return failAtSection(
+              4,
               `Select Penthouse Type (Simplex Penthouse, Duplex Penthouse, or Triplex Penthouse) for Block ${row.block || '?'} · ${row.bhk || ''}.`
             );
           }
           if (!row.terrace_area || row.terrace_area <= 0) {
-            return setError(
+            return failAtSection(
+              4,
               `Enter Terrace Area (> 0) for Penthouse row Block ${row.block || '?'} · ${row.bhk || ''}.`
             );
           }
@@ -547,22 +637,22 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     for (const c of developerContacts) {
       if (!c.contact_person_name.trim() && !c.mobile_number.trim()) continue;
       if (!c.contact_person_name.trim()) {
-        return setError('Contact Person Name is mandatory for each Developer Sales Contact.');
+        return failAtSection(3, 'Contact Person Name is mandatory for each Developer Sales Contact.');
       }
       const mErr = getMobileValidationError(c.mobile_number, { required: true, label: `Mobile (${c.contact_person_name})` });
-      if (mErr) return setError(mErr);
+      if (mErr) return failAtSection(3, mErr);
       if (c.alternate_number) {
         const altErr = getMobileValidationError(c.alternate_number, {
           required: false,
           label: `Alternate mobile (${c.contact_person_name})`,
         });
-        if (altErr) return setError(altErr);
+        if (altErr) return failAtSection(3, altErr);
       }
     }
 
     for (const oc of otherCharges) {
       if (oc.rate !== null && oc.rate < 0) {
-        return setError(`Rate cannot be negative for Other Charge "${oc.charge_type}".`);
+        return failAtSection(5, `Rate cannot be negative for Other Charge "${oc.charge_type}".`);
       }
     }
 
@@ -635,25 +725,29 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       const targetExistingProject = savedDraftProjectRef.current || (isEdit ? initialProject : null);
 
       if (targetExistingProject) {
+        const indexedImages = images.map((img, idx) => ({ img, idx }));
         payload.removed_image_ids = removedImageIds;
-        payload.new_images = images
-          .filter((img) => !img.isExisting)
-          .map((img) => ({
+        payload.new_images = indexedImages
+          .filter(({ img }) => !img.isExisting)
+          .map(({ img, idx }) => ({
             data_url: img.data_url,
             image_category: img.image_category || null,
             caption: img.caption || null,
+            sort_order: idx,
           }));
-        payload.updated_images = images
+        payload.updated_images = indexedImages
           .filter(
-            (img) =>
+            ({ img, idx }) =>
               img.isExisting &&
               (img.image_category !== (img.original_category || '') ||
-                img.caption !== (img.original_caption || ''))
+                img.caption !== (img.original_caption || '') ||
+                idx !== img.original_sort_order)
           )
-          .map((img) => ({
+          .map(({ img, idx }) => ({
             id: img.id,
             image_category: img.image_category || null,
             caption: img.caption || null,
+            sort_order: idx,
           }));
         const res = await apiFetch<{ project: ProjectRecord }>(`/api/projects/${targetExistingProject.id}`, {
           method: 'PATCH',
@@ -674,7 +768,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
         savedDraftProjectRef.current = savedProject;
         if (res.images) {
           setImages(
-            res.images.map((img) => ({
+            res.images.map((img, idx) => ({
               id: img.id,
               isExisting: true,
               data_url: img.data_url,
@@ -682,6 +776,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
               caption: img.caption || '',
               original_category: img.image_category || '',
               original_caption: img.caption || '',
+              original_sort_order: idx,
             }))
           );
           setRemovedImageIds([]);
@@ -776,33 +871,77 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </button>
         </div>
 
-        {/* Section Quick-Jump Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto px-5 py-2 border-b border-[#E2E8F0] bg-[#F8FAFC]/80 shrink-0 dark:border-[#1E3349] dark:bg-[#0C141E]/80">
-          {[
-            { num: 1, label: '1. Basic Info' },
-            { num: 2, label: '2. Map Location' },
-            { num: 3, label: '3. Contacts' },
-            { num: 4, label: '4. Config & Sizes' },
-            { num: 5, label: '5. Pricing' },
-            { num: 6, label: '6. Media & Docs' },
-          ].map((tab) => (
+        {/* Section Stepper & View Toggle Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-2.5 border-b border-[#E2E8F0] bg-[#F8FAFC]/80 shrink-0 dark:border-[#1E3349] dark:bg-[#0C141E]/80">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0">
+            {[
+              { num: 1, label: '1. Basic Info' },
+              { num: 2, label: '2. Map Location' },
+              { num: 3, label: '3. Contacts' },
+              { num: 4, label: '4. Config & Sizes' },
+              { num: 5, label: '5. Pricing' },
+              { num: 6, label: '6. Media & Docs' },
+            ].map((tab) => {
+              const isActive = activeSection === tab.num;
+              const isComplete = stepCompletion[tab.num];
+              return (
+                <button
+                  key={tab.num}
+                  type="button"
+                  onClick={() => jumpToSection(tab.num)}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    isActive
+                      ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                      : isComplete
+                      ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      : 'text-[#525252] hover:bg-[#FBF6EE] hover:text-[#16273A] dark:text-[#A3A3A3] dark:hover:bg-[#1A2C40] dark:hover:text-white'
+                  }`}
+                >
+                  {isComplete && (
+                    <CheckCircle2
+                      className={`h-3 w-3 shrink-0 ${
+                        isActive ? 'text-emerald-300 dark:text-[#16273A]' : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    />
+                  )}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="inline-flex items-center rounded-lg border border-[#E2E8F0] bg-white p-0.5 shrink-0 dark:border-[#1E3349] dark:bg-[#121E2C]">
             <button
-              key={tab.num}
               type="button"
-              onClick={() => jumpToSection(tab.num)}
-              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors ${
-                activeSection === tab.num
+              onClick={() => {
+                setWizardMode('stepped');
+                formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`rounded-md px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
+                wizardMode === 'stepped'
                   ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
-                  : 'text-[#525252] hover:bg-[#FBF6EE] hover:text-[#16273A] dark:text-[#A3A3A3] dark:hover:bg-[#1A2C40] dark:hover:text-white'
+                  : 'text-[#525252] hover:text-[#16273A] dark:text-[#A3A3A3] dark:hover:text-white'
               }`}
             >
-              {tab.label}
+              Step View
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => setWizardMode('all')}
+              className={`rounded-md px-2 py-1 text-[10px] font-semibold whitespace-nowrap transition-colors ${
+                wizardMode === 'all'
+                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                  : 'text-[#525252] hover:text-[#16273A] dark:text-[#A3A3A3] dark:hover:text-white'
+              }`}
+            >
+              All Sections
+            </button>
+          </div>
         </div>
 
         {/* Form Body */}
         <form
+          id="project-master-form"
           ref={formScrollRef}
           onScroll={handleFormScroll}
           onSubmit={handleSubmit}
@@ -815,7 +954,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           )}
 
           {/* SECTION 1: BASIC PROJECT INFORMATION */}
-          <section data-form-section="1" className="space-y-4 scroll-mt-4">
+          <section
+            data-form-section="1"
+            className={`space-y-4 scroll-mt-4 ${
+              wizardMode === 'stepped' && activeSection !== 1 ? 'hidden' : ''
+            }`}
+          >
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
               1. Basic Project Information
             </h3>
@@ -828,7 +972,6 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                   value={projectName}
                   onChange={(e) => setProjectName(e.target.value)}
                   placeholder="e.g. Sun Sky Park"
-                  required
                   className={inputCls}
                 />
               </div>
@@ -840,7 +983,6 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                   value={developerName}
                   onChange={(e) => setDeveloperName(e.target.value)}
                   placeholder="e.g. Sun Builders"
-                  required
                   className={inputCls}
                 />
               </div>
@@ -1215,7 +1357,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 2: GOOGLE MAP LOCATION */}
-          <section data-form-section="2" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+          <section
+            data-form-section="2"
+            className={`space-y-3 scroll-mt-4 ${
+              wizardMode === 'all' ? 'pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]' : ''
+            } ${wizardMode === 'stepped' && activeSection !== 2 ? 'hidden' : ''}`}
+          >
             <div className="flex items-center gap-2">
               <MapPin className="h-4 w-4 text-[#C99B56]" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
@@ -1226,7 +1373,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 3: DEVELOPER SALES CONTACT DETAILS */}
-          <section data-form-section="3" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+          <section
+            data-form-section="3"
+            className={`space-y-3 scroll-mt-4 ${
+              wizardMode === 'all' ? 'pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]' : ''
+            } ${wizardMode === 'stepped' && activeSection !== 3 ? 'hidden' : ''}`}
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
                 3. Developer Sales Contact Details
@@ -1361,7 +1513,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 4: PROJECT CONFIGURATION & SIZE TABLES */}
-          <section data-form-section="4" className="space-y-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+          <section
+            data-form-section="4"
+            className={`space-y-4 scroll-mt-4 ${
+              wizardMode === 'all' ? 'pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]' : ''
+            } ${wizardMode === 'stepped' && activeSection !== 4 ? 'hidden' : ''}`}
+          >
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
               4. Project Configuration & Size Setup
             </h3>
@@ -2047,7 +2204,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 5: PROJECT-LEVEL PRICING REFERENCE */}
-          <section data-form-section="5" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+          <section
+            data-form-section="5"
+            className={`space-y-3 scroll-mt-4 ${
+              wizardMode === 'all' ? 'pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]' : ''
+            } ${wizardMode === 'stepped' && activeSection !== 5 ? 'hidden' : ''}`}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
@@ -2807,7 +2969,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           </section>
 
           {/* SECTION 6: PROJECT DOCUMENTS (PDF) & CATEGORIZED IMAGES */}
-          <section data-form-section="6" className="space-y-5 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+          <section
+            data-form-section="6"
+            className={`space-y-5 scroll-mt-4 ${
+              wizardMode === 'all' ? 'pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]' : ''
+            } ${wizardMode === 'stepped' && activeSection !== 6 ? 'hidden' : ''}`}
+          >
             {/* 6A. PDF Document Uploads (Brochure & Fact Sheet, max 50 MB) */}
             <div className="space-y-2.5">
               <div>
@@ -3023,89 +3190,142 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                 }
                 return (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                    {visibleImages.map((img) => (
-                      <div
-                        key={img.id}
-                        className="rounded-xl border border-[#E2E8F0] overflow-hidden bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#0C141E]"
-                      >
-                        <div className="relative h-28 bg-black/5">
-                          <img src={img.data_url} alt={img.caption || 'Project'} className="h-full w-full object-cover" />
-                          {img.image_category && (
-                            <span className="absolute top-1.5 left-1.5 rounded bg-[#16273A]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#C99B56]">
-                              {img.image_category}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveImage(img)}
-                            className="absolute top-1.5 right-1.5 rounded-full bg-black/70 p-1 text-white hover:bg-red-600"
-                            title="Remove image"
-                          >
-                            <Trash2 className="h-3 w-3" />
-                          </button>
-                        </div>
-                        <div className="p-2 space-y-1.5">
-                          <select
-                            value={img.image_category || ''}
-                            onChange={(e) =>
-                              setImages((prev) =>
-                                prev.map((row) =>
-                                  row.id === img.id
-                                    ? {
-                                        ...row,
-                                        image_category: (e.target.value || '') as ProjectImageCategory | '',
-                                      }
-                                    : row
+                    {visibleImages.map((img) => {
+                      const isCover = images[0]?.id === img.id;
+                      return (
+                        <div
+                          key={img.id}
+                          className={`rounded-xl border overflow-hidden bg-[#F8FAFC] dark:bg-[#0C141E] ${
+                            isCover
+                              ? 'border-[#C99B56] ring-1 ring-[#C99B56]/40'
+                              : 'border-[#E2E8F0] dark:border-[#1E3349]'
+                          }`}
+                        >
+                          <div className="relative h-28 bg-black/5">
+                            <img src={img.data_url} alt={img.caption || 'Project'} className="h-full w-full object-cover" />
+                            {img.image_category && (
+                              <span className="absolute top-1.5 left-1.5 rounded bg-[#16273A]/85 px-1.5 py-0.5 text-[10px] font-semibold text-[#C99B56]">
+                                {img.image_category}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveImage(img)}
+                              className="absolute top-1.5 right-1.5 rounded-full bg-black/70 p-1 text-white hover:bg-red-600"
+                              title="Remove image"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                            {isCover ? (
+                              <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded bg-[#C99B56] px-1.5 py-0.5 text-[10px] font-bold text-[#16273A] shadow-sm">
+                                <Star className="h-2.5 w-2.5 fill-current" /> Cover Photo
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleSetCoverImage(img.id)}
+                                className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-semibold text-white hover:bg-[#C99B56] hover:text-[#16273A] transition-colors"
+                                title="Set as project cover photo"
+                              >
+                                <Star className="h-2.5 w-2.5" /> Set Cover
+                              </button>
+                            )}
+                          </div>
+                          <div className="p-2 space-y-1.5">
+                            <select
+                              value={img.image_category || ''}
+                              onChange={(e) =>
+                                setImages((prev) =>
+                                  prev.map((row) =>
+                                    row.id === img.id
+                                      ? {
+                                          ...row,
+                                          image_category: (e.target.value || '') as ProjectImageCategory | '',
+                                        }
+                                      : row
+                                  )
                                 )
-                              )
-                            }
-                            className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#16273A] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
-                          >
-                            {!img.image_category && <option value="">Select Image Type...</option>}
-                            {PROJECT_IMAGE_CATEGORIES.map((cat) => (
-                              <option key={cat} value={cat}>
-                                {cat}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            value={img.caption}
-                            onChange={(e) =>
-                              setImages((prev) =>
-                                prev.map((row) => (row.id === img.id ? { ...row, caption: e.target.value } : row))
-                              )
-                            }
-                            placeholder="Caption (optional)"
-                            className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] dark:border-[#1E3349] dark:bg-[#121E2C]"
-                          />
+                              }
+                              className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] font-medium text-[#16273A] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                            >
+                              {!img.image_category && <option value="">Select Image Type...</option>}
+                              {PROJECT_IMAGE_CATEGORIES.map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {cat}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              value={img.caption}
+                              onChange={(e) =>
+                                setImages((prev) =>
+                                  prev.map((row) => (row.id === img.id ? { ...row, caption: e.target.value } : row))
+                                )
+                              }
+                              placeholder="Caption (optional)"
+                              className="w-full rounded border border-[#E2E8F0] bg-white px-2 py-1 text-[11px] dark:border-[#1E3349] dark:bg-[#121E2C]"
+                            />
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 );
               })()}
             </div>
           </section>
+        </form>
 
-          {/* Footer Submit Row */}
-          <div className="flex items-center justify-end gap-2.5 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349]">
+        {/* Pinned Footer Navigation & Save Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-t border-[#E2E8F0] bg-[#F8FAFC]/90 rounded-b-2xl shrink-0 dark:border-[#1E3349] dark:bg-[#0C141E]/90">
+          <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-lg border border-[#E2E8F0] px-4 py-2 text-xs font-semibold text-[#525252] hover:bg-[#F8FAFC] dark:border-[#1E3349] dark:text-[#D4D4D4] dark:hover:bg-[#1A2C40]"
+              className="rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#525252] hover:bg-[#F8FAFC] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-[#D4D4D4] dark:hover:bg-[#1A2C40]"
             >
               Cancel
             </button>
+            {wizardMode === 'stepped' && (
+              <span className="text-[11px] font-medium font-mono-tabular text-[#737373]">
+                Step {activeSection} of 6
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {wizardMode === 'stepped' && (
+              <>
+                <button
+                  type="button"
+                  disabled={activeSection <= 1}
+                  onClick={() => jumpToSection(Math.max(1, activeSection - 1))}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-semibold text-[#16273A] hover:bg-[#FBF6EE] disabled:opacity-40 whitespace-nowrap dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" /> Back
+                </button>
+                {activeSection < 6 && (
+                  <button
+                    type="button"
+                    onClick={() => jumpToSection(Math.min(6, activeSection + 1))}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#C99B56] bg-[#FBF6EE] px-3.5 py-2 text-xs font-semibold text-[#16273A] hover:bg-[#F5E9D3] whitespace-nowrap dark:bg-[#2A2318] dark:text-[#C99B56]"
+                  >
+                    Next Step <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </>
+            )}
             <button
               type="submit"
+              form="project-master-form"
               disabled={saving || uploadingImages}
-              className="rounded-lg bg-[#16273A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#20364F] disabled:opacity-60 dark:bg-[#C99B56] dark:text-[#16273A]"
+              className="rounded-lg bg-[#16273A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#20364F] disabled:opacity-60 whitespace-nowrap dark:bg-[#C99B56] dark:text-[#16273A]"
             >
               {saving ? 'Saving Project...' : isEdit ? 'Save Project Changes' : 'Save Project Master'}
             </button>
           </div>
-        </form>
+        </div>
       </div>
 
       {pdfPreview && (

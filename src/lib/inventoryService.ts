@@ -1168,6 +1168,7 @@ interface IncomingImageInput {
   data_url: string;
   image_category?: ProjectImageCategory | null;
   caption?: string | null;
+  sort_order?: number;
 }
 
 function parseIncomingImages(raw: unknown): IncomingImageInput[] {
@@ -1179,6 +1180,10 @@ function parseIncomingImages(raw: unknown): IncomingImageInput[] {
       data_url: String(item.data_url || ''),
       image_category: asProjectImageCategoryOrNull(item.image_category),
       caption: item.caption ? String(item.caption).trim().slice(0, 200) : null,
+      sort_order:
+        typeof item.sort_order === 'number' && Number.isFinite(item.sort_order) && item.sort_order >= 0
+          ? Math.floor(item.sort_order)
+          : undefined,
     }))
     .filter((img) => img.data_url.length >= 10 && img.data_url.length <= 350000)
     .slice(0, 50);
@@ -1884,6 +1889,10 @@ export async function handleInventoryRequest<T = unknown>(
               id: String(item.id).slice(0, 64),
               image_category: asProjectImageCategoryOrNull(item.image_category),
               caption: item.caption ? String(item.caption).trim().slice(0, 200) : null,
+              sort_order:
+                typeof item.sort_order === 'number' && Number.isFinite(item.sort_order) && item.sort_order >= 0
+                  ? Math.floor(item.sort_order)
+                  : undefined,
             }))
         : [];
 
@@ -1893,11 +1902,15 @@ export async function handleInventoryRequest<T = unknown>(
 
       for (const upd of updatedImages) {
         if (removedImageIds.includes(upd.id)) continue;
+        const patchFields: Record<string, unknown> = {
+          image_category: upd.image_category || null,
+          caption: upd.caption,
+        };
+        if (typeof upd.sort_order === 'number') {
+          patchFields.sort_order = upd.sort_order;
+        }
         await withFirestoreRetry(() =>
-          updateDoc(doc(db, 'projects', projectId, 'images', upd.id), {
-            image_category: upd.image_category || null,
-            caption: upd.caption,
-          })
+          updateDoc(doc(db, 'projects', projectId, 'images', upd.id), patchFields)
         ).catch(() => {});
       }
 
@@ -1915,7 +1928,7 @@ export async function handleInventoryRequest<T = unknown>(
             data_url: newImages[i].data_url,
             image_category: newImages[i].image_category || null,
             caption: newImages[i].caption,
-            sort_order: baseSort + i,
+            sort_order: typeof newImages[i].sort_order === 'number' ? newImages[i].sort_order : baseSort + i,
             uploaded_by: userUid,
             createdAt: serverTimestamp(),
           })

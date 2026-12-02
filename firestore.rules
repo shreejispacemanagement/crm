@@ -1100,9 +1100,9 @@ service cloud.firestore {
               'architect_names', 'locality', 'google_map_location', 'developer_contacts',
               'apartment_configs', 'showroom_configs', 'construction_compulsory', 'min_plot_area',
               'max_plot_area', 'plot_area_uom', 'min_construction_area', 'max_construction_area',
-              'construction_area_uom', 'bhk_range_min', 'bhk_range_max', 'commercial_floor_from',
+              'construction_size_type', 'construction_area_uom', 'bhk_range_min', 'bhk_range_max', 'commercial_floor_from',
               'commercial_floor_to', 'commercial_min_size', 'commercial_max_size',
-              'commercial_size_type', 'commercial_size_uom', 'residential_pricing', 'commercial_pricing',
+              'commercial_size_type', 'commercial_size_uom', 'residential_pricing', 'commercial_pricing', 'other_charges',
               'image_count', 'cover_image_url', 'brochure_doc', 'fact_sheet_doc', 'remarks', 'updatedAt'
             ])
           )
@@ -1125,7 +1125,7 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveUser())
           && isValidInventoryImage(incoming(), imageId, projectId)
           && incoming().createdAt == existing().createdAt
-          && incoming().diff(existing()).affectedKeys().hasOnly(['image_category', 'caption'])
+          && incoming().diff(existing()).affectedKeys().hasOnly(['image_category', 'caption', 'sort_order'])
           && exists(/databases/$(database)/documents/projects/$(projectId))
           && (
             isSuperAdmin()

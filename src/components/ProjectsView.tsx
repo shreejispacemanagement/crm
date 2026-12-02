@@ -1,5 +1,7 @@
 import {
+  ArrowUpDown,
   Building2,
+  FileText,
   Image as ImageIcon,
   LayoutGrid,
   List,
@@ -40,7 +42,11 @@ function formatCompactBudget(amount: number | null): string {
   return `₹${Math.round(amount).toLocaleString('en-IN')}`;
 }
 
-function getProjectQuickSummary(p: ProjectRecord): { configText: string; priceText: string } {
+function getProjectQuickSummary(p: ProjectRecord): {
+  configText: string;
+  priceText: string;
+  secondarySizeText: string;
+} {
   const bhkSet = Array.from(
     new Set([
       ...p.apartment_configs.map((c) => c.bhk).filter(Boolean),
@@ -54,34 +60,69 @@ function getProjectQuickSummary(p: ProjectRecord): { configText: string; priceTe
     configText = [p.bhk_range_min, p.bhk_range_max].filter(Boolean).join(' – ');
   }
 
-  const sizeCandidates: Array<{ min: number; max: number; uom: string }> = [];
+  let sizeStr = '';
+  let secondarySizeText = '';
   if (p.apartment_configs.length > 0) {
     const sizes = p.apartment_configs.map((c) => c.size).filter((n) => n > 0);
     if (sizes.length > 0) {
-      sizeCandidates.push({ min: Math.min(...sizes), max: Math.max(...sizes), uom: p.apartment_configs[0].uom });
+      const lo = Math.min(...sizes);
+      const hi = Math.max(...sizes);
+      const uom = p.apartment_configs[0].uom;
+      sizeStr =
+        lo === hi
+          ? `${lo.toLocaleString('en-IN')} ${uom}`
+          : `${lo.toLocaleString('en-IN')}–${hi.toLocaleString('en-IN')} ${uom}`;
     }
   } else if (p.showroom_configs.length > 0) {
     const sizes = p.showroom_configs.map((c) => c.size).filter((n) => n > 0);
     if (sizes.length > 0) {
-      sizeCandidates.push({ min: Math.min(...sizes), max: Math.max(...sizes), uom: p.showroom_configs[0].uom });
+      const lo = Math.min(...sizes);
+      const hi = Math.max(...sizes);
+      const uom = p.showroom_configs[0].uom;
+      sizeStr =
+        lo === hi
+          ? `${lo.toLocaleString('en-IN')} ${uom}`
+          : `${lo.toLocaleString('en-IN')}–${hi.toLocaleString('en-IN')} ${uom}`;
     }
   } else if (p.commercial_min_size || p.commercial_max_size) {
     const lo = p.commercial_min_size || p.commercial_max_size || 0;
     const hi = p.commercial_max_size || lo;
-    if (lo > 0) sizeCandidates.push({ min: lo, max: hi, uom: p.commercial_size_uom || 'Sq. Ft.' });
-  } else if (p.min_plot_area || p.max_plot_area) {
-    const lo = p.min_plot_area || p.max_plot_area || 0;
-    const hi = p.max_plot_area || lo;
-    if (lo > 0) sizeCandidates.push({ min: lo, max: hi, uom: p.plot_area_uom || 'Sq. Yard' });
+    if (lo > 0) {
+      const uom = p.commercial_size_uom || 'Sq. Ft.';
+      sizeStr =
+        lo === hi
+          ? `${lo.toLocaleString('en-IN')} ${uom}`
+          : `${lo.toLocaleString('en-IN')}–${hi.toLocaleString('en-IN')} ${uom}`;
+    }
+  } else {
+    if (p.min_plot_area || p.max_plot_area) {
+      const lo = p.min_plot_area || p.max_plot_area || 0;
+      const hi = p.max_plot_area || lo;
+      if (lo > 0) {
+        const uom = p.plot_area_uom || 'Sq. Yard';
+        sizeStr = `Plot: ${
+          lo === hi
+            ? `${lo.toLocaleString('en-IN')} ${uom}`
+            : `${lo.toLocaleString('en-IN')}–${hi.toLocaleString('en-IN')} ${uom}`
+        }`;
+      }
+    }
+    if (p.construction_compulsory && (p.min_construction_area || p.max_construction_area)) {
+      const lo = p.min_construction_area || p.max_construction_area || 0;
+      const hi = p.max_construction_area || lo;
+      if (lo > 0) {
+        const uom = p.construction_area_uom || 'Sq. Ft.';
+        const st = p.construction_size_type ? ` (${p.construction_size_type})` : '';
+        secondarySizeText = `Const: ${
+          lo === hi
+            ? `${lo.toLocaleString('en-IN')} ${uom}${st}`
+            : `${lo.toLocaleString('en-IN')}–${hi.toLocaleString('en-IN')} ${uom}${st}`
+        }`;
+      }
+    }
   }
-  const sizeStr =
-    sizeCandidates.length > 0
-      ? sizeCandidates[0].min === sizeCandidates[0].max
-        ? `${sizeCandidates[0].min.toLocaleString('en-IN')} ${sizeCandidates[0].uom}`
-        : `${sizeCandidates[0].min.toLocaleString('en-IN')}–${sizeCandidates[0].max.toLocaleString('en-IN')} ${sizeCandidates[0].uom}`
-      : '';
 
-  const combinedConfig = [configText, sizeStr].filter(Boolean).join(' · ') || '—';
+  const combinedConfig = [configText, sizeStr].filter(Boolean).join(' · ') || secondarySizeText || '—';
 
   // Indicative price/rate
   let priceText = '';
@@ -121,7 +162,11 @@ function getProjectQuickSummary(p: ProjectRecord): { configText: string; priceTe
         : `₹${lo.toLocaleString('en-IN')}–₹${hi.toLocaleString('en-IN')}${uomShort}`;
   }
 
-  return { configText: combinedConfig, priceText };
+  return {
+    configText: combinedConfig,
+    priceText,
+    secondarySizeText: combinedConfig === secondarySizeText ? '' : secondarySizeText,
+  };
 }
 
 interface ProjectsViewProps {
@@ -157,6 +202,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [budgetMax, setBudgetMax] = useState('');
   const [showFilters, setShowFilters] = useState(false);
   const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [sortBy, setSortBy] = useState<'updated_desc' | 'created_desc' | 'name_asc' | 'units_desc'>('updated_desc');
   const [showCreate, setShowCreate] = useState(false);
 
   const localities = useMemo(
@@ -325,6 +371,21 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     return { total: projects.length, residential, commercial, ready };
   }, [projects]);
 
+  const sortedProjects = useMemo(() => {
+    const copy = projects.slice();
+    switch (sortBy) {
+      case 'name_asc':
+        return copy.sort((a, b) => a.project_name.localeCompare(b.project_name, 'en', { sensitivity: 'base' }));
+      case 'units_desc':
+        return copy.sort((a, b) => (propertyCounts[b.id] || 0) - (propertyCounts[a.id] || 0));
+      case 'created_desc':
+        return copy.sort((a, b) => (b.created_at || '').localeCompare(a.created_at || ''));
+      case 'updated_desc':
+      default:
+        return copy.sort((a, b) => (b.updated_at || b.created_at || '').localeCompare(a.updated_at || a.created_at || ''));
+    }
+  }, [projects, sortBy, propertyCounts]);
+
   return (
     <div className="space-y-4">
       {/* Page Header */}
@@ -440,33 +501,50 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </button>
           )}
 
-          <div className="ml-auto flex items-center rounded-lg border border-[#E2E8F0] p-0.5 dark:border-[#1E3349]">
-            <button
-              type="button"
-              onClick={() => setViewMode('table')}
-              className={`rounded-md p-1.5 transition-colors ${
-                viewMode === 'table'
-                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
-                  : 'text-[#737373] hover:text-[#16273A] dark:hover:text-white'
-              }`}
-              title="Table View"
-              aria-label="Table View"
-            >
-              <List className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('grid')}
-              className={`rounded-md p-1.5 transition-colors ${
-                viewMode === 'grid'
-                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
-                  : 'text-[#737373] hover:text-[#16273A] dark:hover:text-white'
-              }`}
-              title="Card Grid View"
-              aria-label="Card Grid View"
-            >
-              <LayoutGrid className="h-3.5 w-3.5" />
-            </button>
+          <div className="ml-auto flex items-center gap-2">
+            <div className="flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]">
+              <ArrowUpDown className="h-3 w-3 text-[#737373] shrink-0" />
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                aria-label="Sort projects"
+                className="bg-transparent text-xs font-medium text-[#16273A] focus:outline-none dark:text-white"
+              >
+                <option value="updated_desc" className="dark:bg-[#0C141E]">Recently Updated</option>
+                <option value="created_desc" className="dark:bg-[#0C141E]">Newest Created</option>
+                <option value="name_asc" className="dark:bg-[#0C141E]">Project Name (A–Z)</option>
+                <option value="units_desc" className="dark:bg-[#0C141E]">Most Linked Units</option>
+              </select>
+            </div>
+
+            <div className="flex items-center rounded-lg border border-[#E2E8F0] p-0.5 dark:border-[#1E3349]">
+              <button
+                type="button"
+                onClick={() => setViewMode('table')}
+                className={`rounded-md p-1.5 transition-colors ${
+                  viewMode === 'table'
+                    ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                    : 'text-[#737373] hover:text-[#16273A] dark:hover:text-white'
+                }`}
+                title="Table View"
+                aria-label="Table View"
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('grid')}
+                className={`rounded-md p-1.5 transition-colors ${
+                  viewMode === 'grid'
+                    ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                    : 'text-[#737373] hover:text-[#16273A] dark:hover:text-white'
+                }`}
+                title="Card Grid View"
+                aria-label="Card Grid View"
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -622,8 +700,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       <div className="rounded-2xl border border-[#E2E8F0] bg-white overflow-hidden dark:border-[#1E3349] dark:bg-[#121E2C]">
         {loading ? (
           <div className="p-10 text-center text-xs text-[#737373]">Loading Project Master...</div>
-        ) : projects.length === 0 ? (
-          <div className="p-10 text-center space-y-2">
+        ) : sortedProjects.length === 0 ? (
+          <div className="p-10 text-center space-y-2.5">
             <Building2 className="h-7 w-7 mx-auto text-[#C99B56] opacity-70" />
             <div className="text-xs font-semibold text-[#16273A] dark:text-white">No projects found</div>
             <p className="text-[11px] text-[#737373]">
@@ -631,6 +709,23 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 ? 'No projects match your current filters. Try clearing some filters.'
                 : 'Create a Project Master record first before adding individual Property units.'}
             </p>
+            {hasActiveFilters ? (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-3 py-1.5 text-xs font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+              >
+                <RotateCcw className="h-3 w-3" /> Clear All Filters
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowCreate(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#16273A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#20364F] dark:bg-[#C99B56] dark:text-[#16273A]"
+              >
+                <Plus className="h-3.5 w-3.5" /> New Project
+              </button>
+            )}
           </div>
         ) : viewMode === 'table' ? (
           <div className="overflow-x-auto">
@@ -641,21 +736,28 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <th className="px-3 py-3 text-left">Type & Subtype</th>
                   <th className="px-3 py-3 text-left">Config & Pricing</th>
                   <th className="px-3 py-3 text-left">Locality</th>
-                  <th className="px-3 py-3 text-left">Status</th>
+                  <th className="px-3 py-3 text-left">Status & Collateral</th>
                   <th className="px-3 py-3 text-left">RERA</th>
                   <th className="px-3 py-3 text-center">Units</th>
                   <th className="px-4 py-3 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
-                {projects.map((p) => {
+                {sortedProjects.map((p) => {
                   const unitCount = propertyCounts[p.id] || 0;
                   const summary = getProjectQuickSummary(p);
+                  const collateralItems = [
+                    p.brochure_doc ? 'Brochure' : null,
+                    p.fact_sheet_doc ? 'Fact Sheet' : null,
+                    p.image_count > 0 ? `${p.image_count} Photos` : null,
+                    p.google_map_location ? 'Map' : null,
+                  ].filter(Boolean);
+
                   return (
                     <tr
                       key={p.id}
                       onClick={() => onOpenProject(p.id)}
-                      className="cursor-pointer hover:bg-[#FBF6EE]/40 dark:hover:bg-[#1A2C40]"
+                      className="cursor-pointer transition-colors hover:bg-[#FBF6EE]/50 dark:hover:bg-[#1A2C40]"
                     >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3">
@@ -663,18 +765,17 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             <img
                               src={p.cover_image_url}
                               alt={p.project_name}
-                              className="h-10 w-12 rounded-lg object-cover border border-[#E2E8F0] shrink-0 dark:border-[#1E3349]"
+                              referrerPolicy="no-referrer"
+                              className="h-11 w-14 rounded-lg object-cover border border-[#E2E8F0] shrink-0 dark:border-[#1E3349]"
                             />
                           ) : (
-                            <div className="h-10 w-12 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center shrink-0 text-[#737373] dark:bg-[#0C141E] dark:border-[#1E3349]">
-                              <ImageIcon className="h-4 w-4 opacity-50" />
+                            <div className="h-11 w-14 rounded-lg bg-[#F8FAFC] border border-[#E2E8F0] flex items-center justify-center shrink-0 text-[#737373] dark:bg-[#0C141E] dark:border-[#1E3349]">
+                              <Building2 className="h-4 w-4 opacity-45" />
                             </div>
                           )}
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono-tabular text-[11px] font-bold text-[#C99B56]">
-                                {p.project_code}
-                              </span>
+                            <div className="font-mono tabular-nums text-[11px] font-bold text-[#C99B56]">
+                              {p.project_code}
                             </div>
                             <div className="font-semibold text-[#16273A] dark:text-white truncate">
                               {p.project_name}
@@ -692,38 +793,53 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       </td>
                       <td className="px-3 py-3">
                         <div className="text-[#16273A] dark:text-white font-medium">{summary.configText}</div>
+                        {summary.secondarySizeText && (
+                          <div className="text-[11px] text-[#737373]">{summary.secondarySizeText}</div>
+                        )}
                         {summary.priceText && (
-                          <div className="text-[11px] font-mono-tabular text-[#C99B56] font-semibold">
+                          <div className="text-[11px] font-mono tabular-nums text-[#C99B56] font-semibold">
                             {summary.priceText}
+                            {p.other_charges.length > 0 ? ` · +${p.other_charges.length} charges` : ''}
+                          </div>
+                        )}
+                        {!summary.priceText && p.other_charges.length > 0 && (
+                          <div className="text-[11px] text-[#737373]">
+                            {p.other_charges.length} other {p.other_charges.length === 1 ? 'charge' : 'charges'}
                           </div>
                         )}
                       </td>
                       <td className="px-3 py-3">
-                        <span className="inline-flex items-center gap-1">
-                          <MapPin className="h-3 w-3 text-[#C99B56]" /> {p.locality}
+                        <span className="inline-flex items-center gap-1 text-[#16273A] dark:text-[#D4D4D4]">
+                          <MapPin className="h-3 w-3 text-[#C99B56] shrink-0" /> {p.locality}
                         </span>
                       </td>
                       <td className="px-3 py-3">
-                        <span
-                          className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                        <div
+                          className={`font-semibold ${
                             p.project_status === 'Ready to Move'
-                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
-                              : 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
                           }`}
                         >
                           {p.project_status}
-                        </span>
+                        </div>
+                        {collateralItems.length > 0 && (
+                          <div className="mt-0.5 flex items-center gap-1 text-[11px] text-[#737373]">
+                            <FileText className="h-3 w-3 text-[#C99B56] shrink-0" />
+                            <span>{collateralItems.join(' · ')}</span>
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3">
                         {p.rera_registered ? (
                           <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
-                            <ShieldCheck className="h-3.5 w-3.5" /> Yes
+                            <ShieldCheck className="h-3.5 w-3.5 shrink-0" /> Yes
                           </span>
                         ) : (
                           <span className="text-[#737373]">No</span>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-center font-mono-tabular font-bold text-[#16273A] dark:text-[#C99B56]">
+                      <td className="px-3 py-3 text-center font-mono tabular-nums font-bold text-[#16273A] dark:text-[#C99B56]">
                         {unitCount}
                       </td>
                       <td
@@ -733,7 +849,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onAddPropertyForProject(p)}
-                          className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                          className="rounded-lg border border-[#E2E8F0] px-2.5 py-1.5 text-[11px] font-semibold text-[#16273A] whitespace-nowrap shrink-0 hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
                         >
                           + Add Unit
                         </button>
@@ -746,71 +862,104 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
-            {projects.map((p) => {
+            {sortedProjects.map((p) => {
               const unitCount = propertyCounts[p.id] || 0;
               const summary = getProjectQuickSummary(p);
+              const collateralItems = [
+                p.brochure_doc ? 'Brochure' : null,
+                p.fact_sheet_doc ? 'Fact Sheet' : null,
+                p.image_count > 0 ? `${p.image_count} Photos` : null,
+              ].filter(Boolean);
+
               return (
                 <div
                   key={p.id}
                   onClick={() => onOpenProject(p.id)}
-                  className="cursor-pointer rounded-xl border border-[#E2E8F0] overflow-hidden bg-white hover:border-[#C99B56] transition-colors flex flex-col dark:border-[#1E3349] dark:bg-[#0C141E]"
+                  className="group cursor-pointer rounded-xl border border-[#E2E8F0] overflow-hidden bg-white hover:border-[#C99B56] transition-colors flex flex-col dark:border-[#1E3349] dark:bg-[#0C141E]"
                 >
-                  <div className="relative h-36 bg-[#F8FAFC] dark:bg-[#121E2C]">
+                  <div className="relative h-40 bg-gradient-to-br from-[#F8FAFC] to-[#EEF2F6] dark:from-[#121E2C] dark:to-[#0C141E] overflow-hidden">
                     {p.cover_image_url ? (
-                      <img src={p.cover_image_url} alt={p.project_name} className="h-full w-full object-cover" />
+                      <>
+                        <img
+                          src={p.cover_image_url}
+                          alt={p.project_name}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
+                      </>
                     ) : (
-                      <div className="h-full w-full flex items-center justify-center text-[#737373]">
-                        <Building2 className="h-8 w-8 opacity-30" />
+                      <div className="h-full w-full flex flex-col items-center justify-center text-[#737373] gap-1">
+                        <Building2 className="h-8 w-8 opacity-35 text-[#C99B56]" />
+                        <span className="text-[11px] font-medium opacity-70">{p.property_subtype}</span>
                       </div>
                     )}
-                    <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-                      <span className="rounded bg-[#16273A]/90 px-2 py-0.5 text-[10px] font-mono-tabular font-bold text-[#C99B56]">
+                    <div className="absolute bottom-2.5 left-3 right-3 flex items-center justify-between gap-2 text-[11px]">
+                      <span
+                        className={`font-mono tabular-nums font-bold ${
+                          p.cover_image_url ? 'text-[#C99B56]' : 'text-[#C99B56]'
+                        }`}
+                      >
                         {p.project_code}
                       </span>
                       <span
-                        className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
-                          p.project_status === 'Ready to Move'
-                            ? 'bg-emerald-50 text-emerald-700'
-                            : 'bg-amber-50 text-amber-700'
+                        className={`font-semibold ${
+                          p.cover_image_url
+                            ? 'text-white'
+                            : p.project_status === 'Ready to Move'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-700 dark:text-amber-400'
                         }`}
                       >
                         {p.project_status}
                       </span>
                     </div>
                   </div>
-                  <div className="p-3.5 space-y-2 flex-1 flex flex-col justify-between">
+                  <div className="p-4 space-y-2.5 flex-1 flex flex-col justify-between">
                     <div className="space-y-1">
+                      <div className="text-[11px] text-[#737373] truncate">
+                        {p.project_type} · {p.property_subtype} · {p.developer_name}
+                      </div>
                       <div className="text-sm font-bold text-[#16273A] dark:text-white truncate">
                         {p.project_name}
-                      </div>
-                      <div className="text-[11px] text-[#737373] truncate">
-                        {p.developer_name} · {p.property_subtype}
                       </div>
                       <div className="text-[11px] text-[#525252] dark:text-[#A3A3A3] flex items-center gap-1">
                         <MapPin className="h-3 w-3 text-[#C99B56] shrink-0" />
                         <span className="truncate">{p.locality}</span>
                       </div>
-                      <div className="pt-1 text-[11px] text-[#16273A] dark:text-white">
-                        <span className="font-medium">{summary.configText}</span>
+                      <div className="pt-1.5 text-[11px] text-[#16273A] dark:text-white space-y-0.5">
+                        <div className="font-medium">{summary.configText}</div>
+                        {summary.secondarySizeText && (
+                          <div className="text-[#737373]">{summary.secondarySizeText}</div>
+                        )}
                         {summary.priceText && (
-                          <span className="block font-mono-tabular font-semibold text-[#C99B56]">
+                          <div className="font-mono tabular-nums font-semibold text-[#C99B56]">
                             {summary.priceText}
-                          </span>
+                          </div>
                         )}
                       </div>
+                      {collateralItems.length > 0 && (
+                        <div className="pt-1 flex items-center gap-1 text-[11px] text-[#737373]">
+                          <ImageIcon className="h-3 w-3 text-[#C99B56] shrink-0" />
+                          <span className="truncate">{collateralItems.join(' · ')}</span>
+                        </div>
+                      )}
                     </div>
                     <div
                       className="pt-2.5 border-t border-[#E2E8F0] dark:border-[#1E3349] flex items-center justify-between text-[11px]"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <span className="text-[#737373]">
-                        <strong className="font-mono-tabular text-[#16273A] dark:text-white">{unitCount}</strong> units
+                        <strong className="font-mono tabular-nums text-[#16273A] dark:text-white">
+                          {unitCount}
+                        </strong>{' '}
+                        units
                         {p.rera_registered ? ' · RERA' : ''}
                       </span>
                       <button
                         type="button"
                         onClick={() => onAddPropertyForProject(p)}
-                        className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                        className="rounded-lg border border-[#E2E8F0] px-2.5 py-1 font-semibold text-[#16273A] whitespace-nowrap shrink-0 hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
                       >
                         + Add Unit
                       </button>
