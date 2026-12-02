@@ -1096,7 +1096,7 @@ service cloud.firestore {
               'project_name', 'developer_name', 'project_land_area', 'project_land_area_uom',
               'project_type', 'property_subtype', 'apartment_category', 'project_status',
               'possession_date', 'building_age', 'rera_registered', 'rera_number', 'loading_factor',
-              'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
+              'total_phases', 'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
               'architect_names', 'locality', 'google_map_location', 'developer_contacts',
               'apartment_configs', 'showroom_configs', 'construction_compulsory', 'min_plot_area',
               'max_plot_area', 'plot_area_uom', 'min_construction_area', 'max_construction_area',
