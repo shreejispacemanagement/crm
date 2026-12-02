@@ -5,6 +5,23 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { ProjectMapLocation } from '../types.ts';
 
 const AHMEDABAD_CENTER = { lat: 23.0225, lng: 72.5714 };
+const METRO_BIAS_CENTER = { lat: 23.08, lng: 72.58 };
+// Covers Ahmedabad & Gandhinagar metropolitan region (Bopal, Shela, Sanand, Nikol, Adalaj, GIFT City, Gandhinagar Sectors)
+const AHMEDABAD_GANDHINAGAR_BOUNDS = {
+  minLat: 22.82,
+  maxLat: 23.38,
+  minLng: 72.28,
+  maxLng: 72.88,
+};
+
+function isWithinAhmedabadGandhinagar(lat: number, lng: number): boolean {
+  return (
+    lat >= AHMEDABAD_GANDHINAGAR_BOUNDS.minLat &&
+    lat <= AHMEDABAD_GANDHINAGAR_BOUNDS.maxLat &&
+    lng >= AHMEDABAD_GANDHINAGAR_BOUNDS.minLng &&
+    lng <= AHMEDABAD_GANDHINAGAR_BOUNDS.maxLng
+  );
+}
 
 interface SearchSuggestion {
   id: string;
@@ -38,6 +55,19 @@ function parseCoordinateInput(raw: string): { lat: number; lng: number } | null 
   return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
 }
 
+function dedupeSuggestions(items: SearchSuggestion[]): SearchSuggestion[] {
+  const seen = new Set<string>();
+  const out: SearchSuggestion[] = [];
+  for (const item of items) {
+    const key = `${item.label.toLowerCase()}::${(item.sublabel || '').toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+    if (out.length >= 8) break;
+  }
+  return out;
+}
+
 async function searchPlacesFree(queryText: string, signal: AbortSignal): Promise<SearchSuggestion[]> {
   const coordMatch = parseCoordinateInput(queryText);
   if (coordMatch) {
@@ -52,11 +82,13 @@ async function searchPlacesFree(queryText: string, signal: AbortSignal): Promise
     ];
   }
 
-  // Primary: Photon (OpenStreetMap-backed, CORS-friendly, no API key required)
+  const bboxStr = `${AHMEDABAD_GANDHINAGAR_BOUNDS.minLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.minLat},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLat}`;
+
+  // Primary: Photon restricted strictly to Ahmedabad & Gandhinagar bbox (no API key required)
   try {
     const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(
       queryText
-    )}&lat=${AHMEDABAD_CENTER.lat}&lon=${AHMEDABAD_CENTER.lng}&limit=6&lang=en`;
+    )}&bbox=${bboxStr}&lat=${METRO_BIAS_CENTER.lat}&lon=${METRO_BIAS_CENTER.lng}&limit=12&lang=en`;
     const res = await fetch(photonUrl, { signal });
     if (res.ok) {
       const json = (await res.json()) as {
@@ -83,8 +115,9 @@ async function searchPlacesFree(queryText: string, signal: AbortSignal): Promise
         if (!coords || coords.length < 2) continue;
         const lng = Number(Number(coords[0]).toFixed(6));
         const lat = Number(Number(coords[1]).toFixed(6));
+        if (!isWithinAhmedabadGandhinagar(lat, lng)) continue;
         const primaryParts = [p.name, [p.housenumber, p.street].filter(Boolean).join(' ')].filter(Boolean);
-        const secondaryParts = [p.suburb, p.district, p.city, p.state, p.country].filter(Boolean);
+        const secondaryParts = [p.suburb, p.district, p.city, p.state].filter(Boolean);
         const label = Array.from(new Set(primaryParts)).join(', ') || secondaryParts[0] || `${lat}, ${lng}`;
         const sublabel = Array.from(new Set(secondaryParts)).join(', ');
         items.push({
@@ -96,43 +129,53 @@ async function searchPlacesFree(queryText: string, signal: AbortSignal): Promise
           osmKey: p.osm_id ? `osm:${p.osm_type || 'N'}:${p.osm_id}` : undefined,
         });
       }
-      if (items.length > 0) return items;
+      const deduped = dedupeSuggestions(items);
+      if (deduped.length > 0) return deduped;
     }
   } catch (err) {
     if ((err as Error).name === 'AbortError') throw err;
   }
 
-  // Fallback: OpenStreetMap Nominatim (no API key required)
-  const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
-    queryText
-  )}&limit=6&addressdetails=1`;
-  const nomRes = await fetch(nomUrl, { signal });
-  if (!nomRes.ok) return [];
-  const nomData = (await nomRes.json()) as Array<{
-    place_id?: number;
-    osm_type?: string;
-    osm_id?: number;
-    display_name?: string;
-    lat?: string;
-    lon?: string;
-  }>;
-  return (nomData || [])
-    .map((row, idx) => {
-      const lat = Number(Number(row.lat).toFixed(6));
-      const lng = Number(Number(row.lon).toFixed(6));
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-      const full = (row.display_name || '').trim();
-      const [first, ...rest] = full.split(',').map((s) => s.trim());
-      return {
-        id: `nom_${row.place_id || idx}`,
-        label: first || `${lat}, ${lng}`,
-        sublabel: rest.join(', ') || undefined,
-        lat,
-        lng,
-        osmKey: row.osm_id ? `osm:${row.osm_type || 'N'}:${row.osm_id}` : undefined,
-      } as SearchSuggestion;
-    })
-    .filter((x): x is SearchSuggestion => Boolean(x));
+  // Fallback: OpenStreetMap Nominatim bounded strictly to Ahmedabad & Gandhinagar (India)
+  try {
+    const viewbox = `${AHMEDABAD_GANDHINAGAR_BOUNDS.minLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLat},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.minLat}`;
+    const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
+      queryText
+    )}&viewbox=${viewbox}&bounded=1&countrycodes=in&limit=10&addressdetails=1`;
+    const nomRes = await fetch(nomUrl, { signal });
+    if (!nomRes.ok) return [];
+    const nomData = (await nomRes.json()) as Array<{
+      place_id?: number;
+      osm_type?: string;
+      osm_id?: number;
+      display_name?: string;
+      lat?: string;
+      lon?: string;
+    }>;
+    const filtered = (nomData || [])
+      .map((row, idx) => {
+        const lat = Number(Number(row.lat).toFixed(6));
+        const lng = Number(Number(row.lon).toFixed(6));
+        if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isWithinAhmedabadGandhinagar(lat, lng)) {
+          return null;
+        }
+        const full = (row.display_name || '').trim();
+        const [first, ...rest] = full.split(',').map((s) => s.trim());
+        return {
+          id: `nom_${row.place_id || idx}`,
+          label: first || `${lat}, ${lng}`,
+          sublabel: rest.join(', ') || undefined,
+          lat,
+          lng,
+          osmKey: row.osm_id ? `osm:${row.osm_type || 'N'}:${row.osm_id}` : undefined,
+        } as SearchSuggestion;
+      })
+      .filter((x): x is SearchSuggestion => Boolean(x));
+    return dedupeSuggestions(filtered);
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') throw err;
+    return [];
+  }
 }
 
 async function reverseGeocodeFree(lat: number, lng: number): Promise<string | null> {
@@ -412,7 +455,7 @@ export const ProjectMapPicker: React.FC<ProjectMapPickerProps> = ({
                     }
                   }
                 }}
-                placeholder="Search project address, area, landmark, or paste lat, lng..."
+                placeholder="Search Ahmedabad / Gandhinagar area, road, landmark, or paste lat, lng..."
                 className="w-full rounded-lg border border-[#E2E8F0] bg-white pl-8 pr-8 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
               />
               {searching && (
@@ -458,6 +501,12 @@ export const ProjectMapPicker: React.FC<ProjectMapPickerProps> = ({
                   </div>
                 </button>
               ))}
+            </div>
+          )}
+
+          {showSuggestions && !searching && searchQuery.trim().length >= 3 && suggestions.length === 0 && !searchError && (
+            <div className="absolute left-0 right-0 top-full mt-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-[11px] text-[#737373] shadow-lg dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-[#A3A3A3]">
+              No matching location found in Ahmedabad &amp; Gandhinagar. Try a nearby road/area name or click directly on the map.
             </div>
           )}
 
