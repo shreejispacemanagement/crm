@@ -489,6 +489,36 @@ export interface ProjectCommercialPricingRow {
   rate_uom: InventoryRateUom;
 }
 
+export const PROJECT_OTHER_CHARGE_TYPES = [
+  'Other Charges',
+  'Package',
+  'Maintenance Deposit',
+  'Running Maintenance',
+  'PLC',
+  'FRC',
+  'Advocate Fee',
+  'Parking Charges',
+] as const;
+export type ProjectOtherChargeType = (typeof PROJECT_OTHER_CHARGE_TYPES)[number];
+
+export const PROJECT_OTHER_CHARGE_UOMS = [
+  'Per Sq. Ft.',
+  'Per Sq. Yard',
+  'Per Sq. Meter',
+  'Per Unit',
+  'Lump Sum',
+] as const;
+export type ProjectOtherChargeUom = (typeof PROJECT_OTHER_CHARGE_UOMS)[number];
+
+export interface ProjectOtherChargeRow {
+  id: string;
+  charge_type: ProjectOtherChargeType;
+  rate: number | null;
+  uom: ProjectOtherChargeUom;
+  size_type: InventorySizeType | null;
+  notes: string | null;
+}
+
 export interface InventoryImageRecord {
   id: string;
   parent_id: string;
@@ -534,6 +564,7 @@ export interface ProjectRecord {
   plot_area_uom: InventoryAreaUom | null;
   min_construction_area: number | null;
   max_construction_area: number | null;
+  construction_size_type: InventorySizeType | null;
   construction_area_uom: InventoryAreaUom | null;
   bhk_range_min: string | null;
   bhk_range_max: string | null;
@@ -545,6 +576,7 @@ export interface ProjectRecord {
   commercial_size_uom: InventoryAreaUom | null;
   residential_pricing: ProjectResidentialPricingRow[];
   commercial_pricing: ProjectCommercialPricingRow[];
+  other_charges: ProjectOtherChargeRow[];
   image_count: number;
   cover_image_url: string | null;
   brochure_doc: ProjectDocumentMeta | null;

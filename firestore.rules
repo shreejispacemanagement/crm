@@ -488,10 +488,10 @@ service cloud.firestore {
           'architect_names', 'locality',
           'google_map_location', 'developer_contacts', 'apartment_configs', 'showroom_configs',
           'construction_compulsory', 'min_plot_area', 'max_plot_area', 'plot_area_uom',
-          'min_construction_area', 'max_construction_area', 'construction_area_uom',
+          'min_construction_area', 'max_construction_area', 'construction_size_type', 'construction_area_uom',
           'bhk_range_min', 'bhk_range_max', 'commercial_floor_from', 'commercial_floor_to',
           'commercial_min_size', 'commercial_max_size', 'commercial_size_type', 'commercial_size_uom',
-          'residential_pricing', 'commercial_pricing', 'image_count', 'cover_image_url',
+          'residential_pricing', 'commercial_pricing', 'other_charges', 'image_count', 'cover_image_url',
           'brochure_doc', 'fact_sheet_doc', 'remarks',
           'created_by', 'created_by_name', 'is_deleted', 'deleted_at', 'deleted_by', 'createdAt', 'updatedAt'
         ]);
@@ -546,6 +546,7 @@ service cloud.firestore {
         && isOptionalString(data, 'plot_area_uom', 20)
         && isOptionalNumber(data, 'min_construction_area')
         && isOptionalNumber(data, 'max_construction_area')
+        && (!('construction_size_type' in data) || data.construction_size_type == null || data.construction_size_type in ['Carpet', 'Super Buildup'])
         && isOptionalString(data, 'construction_area_uom', 20)
         && isOptionalString(data, 'bhk_range_min', 40)
         && isOptionalString(data, 'bhk_range_max', 40)
@@ -557,6 +558,7 @@ service cloud.firestore {
         && isOptionalString(data, 'commercial_size_uom', 20)
         && isMapList(data, 'residential_pricing', 0, 100)
         && isMapList(data, 'commercial_pricing', 0, 100)
+        && (!('other_charges' in data) || data.other_charges == null || isMapList(data, 'other_charges', 0, 50))
         && data.image_count is number && data.image_count >= 0 && data.image_count <= 50
         && isOptionalString(data, 'cover_image_url', 150000)
         && (!('brochure_doc' in data) || data.brochure_doc == null || isValidProjectDocMeta(data.brochure_doc))

@@ -36,6 +36,8 @@ import {
   MAX_PROJECT_PDF_SIZE_BYTES,
   PENTHOUSE_UNIT_TYPES,
   PROJECT_IMAGE_CATEGORIES,
+  PROJECT_OTHER_CHARGE_TYPES,
+  PROJECT_OTHER_CHARGE_UOMS,
   PROJECT_STATUS_OPTIONS,
   PROJECT_SUBTYPES_BY_TYPE,
   getFloorRangeList,
@@ -55,6 +57,9 @@ import {
   type ProjectDocumentMeta,
   type ProjectImageCategory,
   type ProjectMapLocation,
+  type ProjectOtherChargeRow,
+  type ProjectOtherChargeType,
+  type ProjectOtherChargeUom,
   type ProjectRecord,
   type ProjectResidentialPricingRow,
   type ProjectShowroomConfigRow,
@@ -249,6 +254,9 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const [maxConstructionArea, setMaxConstructionArea] = useState(
     initialProject?.max_construction_area != null ? String(initialProject.max_construction_area) : ''
   );
+  const [constructionSizeType, setConstructionSizeType] = useState<InventorySizeType>(
+    initialProject?.construction_size_type || 'Carpet'
+  );
   const [constructionAreaUom, setConstructionAreaUom] = useState<InventoryAreaUom>(
     initialProject?.construction_area_uom || 'Sq. Ft.'
   );
@@ -281,6 +289,9 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   );
   const [commercialPricing, setCommercialPricing] = useState<ProjectCommercialPricingRow[]>(
     initialProject?.commercial_pricing || []
+  );
+  const [otherCharges, setOtherCharges] = useState<ProjectOtherChargeRow[]>(
+    initialProject?.other_charges || []
   );
 
   // Project Images (kept separate from Property photos)
@@ -549,6 +560,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       }
     }
 
+    for (const oc of otherCharges) {
+      if (oc.rate !== null && oc.rate < 0) {
+        return setError(`Rate cannot be negative for Other Charge "${oc.charge_type}".`);
+      }
+    }
+
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
@@ -594,6 +611,8 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
         plot_area_uom: minPlotArea || maxPlotArea ? plotAreaUom : null,
         min_construction_area: constructionCompulsory && minConstructionArea ? Number(minConstructionArea) : null,
         max_construction_area: constructionCompulsory && maxConstructionArea ? Number(maxConstructionArea) : null,
+        construction_size_type:
+          constructionCompulsory && (minConstructionArea || maxConstructionArea) ? constructionSizeType : null,
         construction_area_uom:
           constructionCompulsory && (minConstructionArea || maxConstructionArea) ? constructionAreaUom : null,
         bhk_range_min: constructionCompulsory && bhkRangeMin ? bhkRangeMin : null,
@@ -608,6 +627,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           projectType === 'Commercial' && (commercialMinSize || commercialMaxSize) ? commercialSizeUom : null,
         residential_pricing: projectType === 'Residential' ? residentialPricing : [],
         commercial_pricing: projectType === 'Commercial' ? commercialPricing : [],
+        other_charges: otherCharges.filter((oc) => oc.rate !== null || (oc.notes && oc.notes.trim().length > 0)),
         remarks: remarks.trim() || null,
       };
 
@@ -1852,7 +1872,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                   </div>
 
                   {constructionCompulsory && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
                       <div>
                         <label className={labelCls}>Min Construction Area</label>
                         <input
@@ -1876,6 +1896,20 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                           placeholder="e.g. 5400"
                           className={inputCls}
                         />
+                      </div>
+                      <div>
+                        <label className={labelCls}>Carpet / Super Buildup</label>
+                        <select
+                          value={constructionSizeType}
+                          onChange={(e) => setConstructionSizeType(e.target.value as InventorySizeType)}
+                          className={inputCls}
+                        >
+                          {INVENTORY_SIZE_TYPES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                       <div>
                         <label className={labelCls}>Construction Area UOM</label>
@@ -2597,6 +2631,179 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                 </table>
               </div>
             )}
+
+            {/* Other Charges Table */}
+            <div className="pt-3 border-t border-dashed border-[#E2E8F0] dark:border-[#1E3349] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-bold text-[#16273A] dark:text-white">
+                    Other Charges (Optional)
+                  </h4>
+                  <p className="text-[11px] text-[#737373]">
+                    Additional charges such as Package, Maintenance Deposit, Running Maintenance, PLC, FRC, Advocate Fee, or Parking.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOtherCharges((prev) => [
+                      ...prev,
+                      {
+                        id: nextDraftId('oc'),
+                        charge_type: 'Other Charges',
+                        rate: null,
+                        uom: 'Per Sq. Ft.',
+                        size_type: null,
+                        notes: null,
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Other Charge
+                </button>
+              </div>
+
+              {otherCharges.length === 0 ? (
+                <p className="text-xs text-[#737373]">No other charges added.</p>
+              ) : (
+                <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                  <table className="min-w-full text-xs">
+                    <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                      <tr>
+                        <th className="px-3 py-2 text-left w-14">Sr No.</th>
+                        <th className="px-3 py-2 text-left min-w-[175px]">Type of Charges</th>
+                        <th className="px-3 py-2 text-left min-w-[115px]">Rate (₹)</th>
+                        <th className="px-3 py-2 text-left min-w-[130px]">UOM</th>
+                        <th className="px-3 py-2 text-left min-w-[140px]">Carpet / SBU</th>
+                        <th className="px-3 py-2 text-left min-w-[180px]">Notes</th>
+                        <th className="px-2 py-2 w-10" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                      {otherCharges.map((row, idx) => (
+                        <tr key={row.id}>
+                          <td className="p-2 font-mono-tabular text-[#737373] pl-3">{idx + 1}</td>
+                          <td className="p-2">
+                            <select
+                              value={row.charge_type}
+                              onChange={(e) =>
+                                setOtherCharges((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, charge_type: e.target.value as ProjectOtherChargeType }
+                                      : r
+                                  )
+                                )
+                              }
+                              className={inputCls}
+                            >
+                              {PROJECT_OTHER_CHARGE_TYPES.map((ct) => (
+                                <option key={ct} value={ct}>
+                                  {ct}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.rate ?? ''}
+                              onChange={(e) =>
+                                setOtherCharges((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, rate: e.target.value !== '' ? Number(e.target.value) : null }
+                                      : r
+                                  )
+                                )
+                              }
+                              placeholder="e.g. 150"
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="p-2">
+                            <select
+                              value={row.uom}
+                              onChange={(e) =>
+                                setOtherCharges((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, uom: e.target.value as ProjectOtherChargeUom } : r
+                                  )
+                                )
+                              }
+                              className={inputCls}
+                            >
+                              {PROJECT_OTHER_CHARGE_UOMS.map((u) => (
+                                <option key={u} value={u}>
+                                  {u}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <select
+                              value={row.size_type || ''}
+                              onChange={(e) =>
+                                setOtherCharges((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? {
+                                          ...r,
+                                          size_type: e.target.value
+                                            ? (e.target.value as InventorySizeType)
+                                            : null,
+                                        }
+                                      : r
+                                  )
+                                )
+                              }
+                              className={inputCls}
+                            >
+                              <option value="">N/A</option>
+                              {INVENTORY_SIZE_TYPES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="text"
+                              maxLength={300}
+                              value={row.notes || ''}
+                              onChange={(e) =>
+                                setOtherCharges((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, notes: e.target.value || null } : r
+                                  )
+                                )
+                              }
+                              placeholder="Optional notes"
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="p-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setOtherCharges((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </section>
 
           {/* SECTION 6: PROJECT DOCUMENTS (PDF) & CATEGORIZED IMAGES */}

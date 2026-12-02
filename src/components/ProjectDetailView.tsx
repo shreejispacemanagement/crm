@@ -531,6 +531,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                     <div className="mt-1 font-semibold font-mono-tabular">
                       {project.min_construction_area ?? '—'} – {project.max_construction_area ?? '—'}{' '}
                       {project.construction_area_uom || ''}
+                      {project.construction_size_type ? ` (${project.construction_size_type})` : ''}
                     </div>
                   </div>
                   <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
@@ -564,79 +565,127 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         )}
 
         {/* Project-Level Pricing Reference */}
-        {(project.residential_pricing.length > 0 || project.commercial_pricing.length > 0) && (
-          <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E3349]">
-            <div className="text-xs font-semibold text-[#16273A] dark:text-white mb-2">
-              Project-Level Pricing Reference (Indicative)
-            </div>
-            {project.project_type === 'Residential' ? (
-              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
-                <table className="min-w-full text-xs">
-                  <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
-                    <tr>
-                      <th className="px-3 py-2 text-left">BHK / Size</th>
-                      <th className="px-3 py-2 text-left">Method</th>
-                      <th className="px-3 py-2 text-left">Rates / Price Details</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
-                    {project.residential_pricing.map((rp) => (
-                      <tr key={rp.id}>
-                        <td className="px-3 py-2 font-medium">
-                          {rp.bhk || (rp.pricing_method === 'rate_based' ? 'All Units (Rate-Based)' : '—')}
-                          {rp.configured_size
-                            ? ` · ${rp.configured_size.toLocaleString('en-IN')} ${rp.size_uom || ''}${
-                                rp.size_type ? ` (${rp.size_type})` : ''
-                              }`
-                            : ''}
-                        </td>
-                        <td className="px-3 py-2">
-                          {rp.pricing_method === 'rate_based' ? 'Per-Area Rate' : rp.unit_price_type || 'Unit Price'}
-                        </td>
-                        <td className="px-3 py-2 font-mono-tabular">
-                          {rp.pricing_method === 'rate_based' ? (
-                            <span>
-                              {rp.regular_rate ? `Regular: ₹${rp.regular_rate.toLocaleString('en-IN')}` : ''}
-                              {rp.dp_rate ? ` · DP: ₹${rp.dp_rate.toLocaleString('en-IN')}` : ''}
-                              {rp.semi_dp_rate ? ` · Semi-DP: ₹${rp.semi_dp_rate.toLocaleString('en-IN')}` : ''}
-                              {rp.rate_uom ? ` (${rp.rate_uom})` : ''}
-                            </span>
-                          ) : (
-                            <span>
-                              {formatINR(rp.total_price)} ({formatAmountInWords(rp.total_price)})
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+        {(project.residential_pricing.length > 0 ||
+          project.commercial_pricing.length > 0 ||
+          project.other_charges.length > 0) && (
+          <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#1E3349] space-y-4">
+            {(project.residential_pricing.length > 0 || project.commercial_pricing.length > 0) && (
+              <div>
+                <div className="text-xs font-semibold text-[#16273A] dark:text-white mb-2">
+                  Project-Level Pricing Reference (Indicative)
+                </div>
+                {project.project_type === 'Residential' ? (
+                  project.residential_pricing.length > 0 && (
+                    <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                      <table className="min-w-full text-xs">
+                        <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                          <tr>
+                            <th className="px-3 py-2 text-left">BHK / Size</th>
+                            <th className="px-3 py-2 text-left">Method</th>
+                            <th className="px-3 py-2 text-left">Rates / Price Details</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                          {project.residential_pricing.map((rp) => (
+                            <tr key={rp.id}>
+                              <td className="px-3 py-2 font-medium">
+                                {rp.bhk || (rp.pricing_method === 'rate_based' ? 'All Units (Rate-Based)' : '—')}
+                                {rp.configured_size
+                                  ? ` · ${rp.configured_size.toLocaleString('en-IN')} ${rp.size_uom || ''}${
+                                      rp.size_type ? ` (${rp.size_type})` : ''
+                                    }`
+                                  : ''}
+                              </td>
+                              <td className="px-3 py-2">
+                                {rp.pricing_method === 'rate_based' ? 'Per-Area Rate' : rp.unit_price_type || 'Unit Price'}
+                              </td>
+                              <td className="px-3 py-2 font-mono-tabular">
+                                {rp.pricing_method === 'rate_based' ? (
+                                  <span>
+                                    {rp.regular_rate ? `Regular: ₹${rp.regular_rate.toLocaleString('en-IN')}` : ''}
+                                    {rp.dp_rate ? ` · DP: ₹${rp.dp_rate.toLocaleString('en-IN')}` : ''}
+                                    {rp.semi_dp_rate ? ` · Semi-DP: ₹${rp.semi_dp_rate.toLocaleString('en-IN')}` : ''}
+                                    {rp.rate_uom ? ` (${rp.rate_uom})` : ''}
+                                  </span>
+                                ) : (
+                                  <span>
+                                    {formatINR(rp.total_price)} ({formatAmountInWords(rp.total_price)})
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                ) : (
+                  project.commercial_pricing.length > 0 && (
+                    <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                      <table className="min-w-full text-xs">
+                        <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                          <tr>
+                            <th className="px-3 py-2 text-left">Floor</th>
+                            <th className="px-3 py-2 text-left">Size Range</th>
+                            <th className="px-3 py-2 text-right">Reference Rate</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                          {project.commercial_pricing.map((cp) => (
+                            <tr key={cp.id}>
+                              <td className="px-3 py-2 font-medium">{cp.floor}</td>
+                              <td className="px-3 py-2 font-mono-tabular">
+                                {cp.min_size ?? '—'} – {cp.max_size ?? '—'} {cp.uom}
+                                {cp.size_type ? ` (${cp.size_type})` : ''}
+                              </td>
+                              <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
+                                {cp.rate ? `${formatINR(cp.rate)} ${cp.rate_uom}` : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
               </div>
-            ) : (
-              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
-                <table className="min-w-full text-xs">
-                  <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
-                    <tr>
-                      <th className="px-3 py-2 text-left">Floor</th>
-                      <th className="px-3 py-2 text-left">Size Range</th>
-                      <th className="px-3 py-2 text-right">Reference Rate</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
-                    {project.commercial_pricing.map((cp) => (
-                      <tr key={cp.id}>
-                        <td className="px-3 py-2 font-medium">{cp.floor}</td>
-                        <td className="px-3 py-2 font-mono-tabular">
-                          {cp.min_size ?? '—'} – {cp.max_size ?? '—'} {cp.uom}
-                          {cp.size_type ? ` (${cp.size_type})` : ''}
-                        </td>
-                        <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
-                          {cp.rate ? `${formatINR(cp.rate)} ${cp.rate_uom}` : '—'}
-                        </td>
+            )}
+
+            {project.other_charges.length > 0 && (
+              <div>
+                <div className="text-xs font-semibold text-[#16273A] dark:text-white mb-2">
+                  Other Charges ({project.other_charges.length})
+                </div>
+                <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                  <table className="min-w-full text-xs">
+                    <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                      <tr>
+                        <th className="px-3 py-2 text-left w-14">Sr No.</th>
+                        <th className="px-3 py-2 text-left">Type of Charges</th>
+                        <th className="px-3 py-2 text-right">Rate</th>
+                        <th className="px-3 py-2 text-left">UOM</th>
+                        <th className="px-3 py-2 text-left">Carpet / SBU</th>
+                        <th className="px-3 py-2 text-left">Notes</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                      {project.other_charges.map((oc, idx) => (
+                        <tr key={oc.id || `${oc.charge_type}-${idx}`}>
+                          <td className="px-3 py-2 font-mono-tabular text-[#737373]">{idx + 1}</td>
+                          <td className="px-3 py-2 font-medium text-[#16273A] dark:text-white">
+                            {oc.charge_type}
+                          </td>
+                          <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
+                            {oc.rate !== null && oc.rate !== undefined ? formatINR(oc.rate) : '—'}
+                          </td>
+                          <td className="px-3 py-2">{oc.uom}</td>
+                          <td className="px-3 py-2">{oc.size_type || '—'}</td>
+                          <td className="px-3 py-2 text-[#525252] dark:text-[#A3A3A3]">{oc.notes || '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>

@@ -23,6 +23,8 @@ import {
   PENTHOUSE_UNIT_TYPES,
   PROJECT_DOC_TYPES,
   PROJECT_IMAGE_CATEGORIES,
+  PROJECT_OTHER_CHARGE_TYPES,
+  PROJECT_OTHER_CHARGE_UOMS,
   PROJECT_STATUS_OPTIONS,
   PROJECT_SUBTYPES_BY_TYPE,
   PROPERTY_AVAILABILITY_STATUSES,
@@ -43,6 +45,9 @@ import {
   type ProjectDocumentMeta,
   type ProjectImageCategory,
   type ProjectMapLocation,
+  type ProjectOtherChargeRow,
+  type ProjectOtherChargeType,
+  type ProjectOtherChargeUom,
   type ProjectRecord,
   type ProjectResidentialPricingRow,
   type ProjectShowroomConfigRow,
@@ -126,6 +131,22 @@ function asProjectImageCategoryOrNull(val: unknown): ProjectImageCategory | null
   if (!val) return null;
   const s = String(val).trim();
   return PROJECT_IMAGE_CATEGORIES.includes(s as ProjectImageCategory) ? (s as ProjectImageCategory) : null;
+}
+
+function asOtherChargeTypeOrNull(val: unknown): ProjectOtherChargeType | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return PROJECT_OTHER_CHARGE_TYPES.includes(s as ProjectOtherChargeType)
+    ? (s as ProjectOtherChargeType)
+    : null;
+}
+
+function asOtherChargeUomOrNull(val: unknown): ProjectOtherChargeUom | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  return PROJECT_OTHER_CHARGE_UOMS.includes(s as ProjectOtherChargeUom)
+    ? (s as ProjectOtherChargeUom)
+    : null;
 }
 
 function mapProjectDocMeta(raw: unknown): ProjectDocumentMeta | null {
@@ -258,6 +279,7 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
     plot_area_uom: asAreaUomOrNull(data.plot_area_uom),
     min_construction_area: toFiniteNumberOrNull(data.min_construction_area),
     max_construction_area: toFiniteNumberOrNull(data.max_construction_area),
+    construction_size_type: asSizeTypeOrNull(data.construction_size_type),
     construction_area_uom: asAreaUomOrNull(data.construction_area_uom),
     bhk_range_min: data.bhk_range_min ? String(data.bhk_range_min) : null,
     bhk_range_max: data.bhk_range_max ? String(data.bhk_range_max) : null,
@@ -272,6 +294,16 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
       : [],
     commercial_pricing: Array.isArray(data.commercial_pricing)
       ? (data.commercial_pricing as ProjectCommercialPricingRow[])
+      : [],
+    other_charges: Array.isArray(data.other_charges)
+      ? (data.other_charges as Record<string, unknown>[]).map((row) => ({
+          id: String(row.id || ''),
+          charge_type: asOtherChargeTypeOrNull(row.charge_type) || 'Other Charges',
+          rate: toFiniteNumberOrNull(row.rate),
+          uom: asOtherChargeUomOrNull(row.uom) || 'Per Sq. Ft.',
+          size_type: asSizeTypeOrNull(row.size_type),
+          notes: row.notes ? String(row.notes) : null,
+        }))
       : [],
     image_count: Number(data.image_count || 0),
     cover_image_url: data.cover_image_url ? String(data.cover_image_url) : null,
@@ -626,6 +658,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
   let plotAreaUom: InventoryAreaUom | null = null;
   let minConstructionArea: number | null = null;
   let maxConstructionArea: number | null = null;
+  let constructionSizeType: InventorySizeType | null = null;
   let constructionAreaUom: InventoryAreaUom | null = null;
   let bhkRangeMin: string | null = null;
   let bhkRangeMax: string | null = null;
@@ -637,6 +670,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
   let commercialSizeUom: InventoryAreaUom | null = null;
   const residentialPricing: ProjectResidentialPricingRow[] = [];
   const commercialPricing: ProjectCommercialPricingRow[] = [];
+  const otherCharges: ProjectOtherChargeRow[] = [];
 
   if (projectType === 'Residential' && propertySubtype === 'Apartments') {
     if (Array.isArray(body.apartment_configs)) {
@@ -727,6 +761,10 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     if (constructionCompulsory) {
       minConstructionArea = toFiniteNumberOrNull(body.min_construction_area);
       maxConstructionArea = toFiniteNumberOrNull(body.max_construction_area);
+      constructionSizeType =
+        minConstructionArea !== null || maxConstructionArea !== null
+          ? asSizeTypeOrNull(body.construction_size_type) || 'Carpet'
+          : asSizeTypeOrNull(body.construction_size_type);
       constructionAreaUom =
         minConstructionArea !== null || maxConstructionArea !== null
           ? asAreaUomOrNull(body.construction_area_uom) || 'Sq. Ft.'
@@ -836,6 +874,35 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     }
   }
 
+  if (Array.isArray(body.other_charges)) {
+    for (const raw of body.other_charges.slice(0, 50)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const rawChargeType = r.charge_type ? String(r.charge_type).trim() : '';
+      const chargeType = asOtherChargeTypeOrNull(rawChargeType);
+      const rate = toFiniteNumberOrNull(r.rate);
+      const uom = asOtherChargeUomOrNull(r.uom) || 'Per Sq. Ft.';
+      const sizeType = asSizeTypeOrNull(r.size_type);
+      const notes = r.notes ? String(r.notes).trim().slice(0, 300) : null;
+      if (rate === null && !notes && !rawChargeType) continue;
+      if (!chargeType) {
+        throw new Error(`Invalid Type of Charges "${rawChargeType}" in Other Charges table.`);
+      }
+      if (rate !== null && rate < 0) {
+        throw new Error(`Rate cannot be negative for Other Charge "${chargeType}".`);
+      }
+      if (rate === null && !notes) continue;
+      otherCharges.push({
+        id: r.id ? String(r.id).slice(0, 64) : uidGen('oc'),
+        charge_type: chargeType,
+        rate,
+        uom,
+        size_type: sizeType,
+        notes,
+      });
+    }
+  }
+
   const remarks = body.remarks ? String(body.remarks).trim().slice(0, 2000) : null;
 
   return {
@@ -870,6 +937,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     plot_area_uom: plotAreaUom,
     min_construction_area: minConstructionArea,
     max_construction_area: maxConstructionArea,
+    construction_size_type: constructionSizeType,
     construction_area_uom: constructionAreaUom,
     bhk_range_min: bhkRangeMin,
     bhk_range_max: bhkRangeMax,
@@ -881,6 +949,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     commercial_size_uom: commercialSizeUom,
     residential_pricing: residentialPricing,
     commercial_pricing: commercialPricing,
+    other_charges: otherCharges,
     remarks,
   };
 }
