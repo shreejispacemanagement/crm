@@ -3,6 +3,7 @@ import fs from 'fs';
 import http from 'node:http';
 import path from 'path';
 import { excelRouter } from './server/excel_routes.ts';
+import { mapsRouter } from './server/maps_routes.ts';
 
 async function startServer() {
   const app = express();
@@ -11,6 +12,7 @@ async function startServer() {
   app.use(express.json({ limit: '15mb' }));
 
   app.use('/api/excel', excelRouter);
+  app.use('/api/maps', mapsRouter);
 
   const distDir = path.resolve(process.cwd(), 'dist');
   const isProd = process.env.NODE_ENV === 'production' && fs.existsSync(path.join(distDir, 'index.html'));

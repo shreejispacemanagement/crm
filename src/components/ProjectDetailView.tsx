@@ -560,7 +560,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
         <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
           <div className="flex items-center gap-2">
             <MapPin className="h-4 w-4 text-[#C99B56]" />
-            <h2 className="text-sm font-bold text-[#16273A] dark:text-white">Map Location</h2>
+            <h2 className="text-sm font-bold text-[#16273A] dark:text-white">Google Map Location</h2>
           </div>
           <ProjectMapPicker value={project.google_map_location} readonly heightClass="h-60" />
         </div>

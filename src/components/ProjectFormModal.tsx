@@ -893,12 +893,12 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             </div>
           </section>
 
-          {/* SECTION 2: MAP LOCATION */}
+          {/* SECTION 2: GOOGLE MAP LOCATION */}
           <section data-form-section="2" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <div className="flex items-center gap-2">
               <MapPin className="h-4 w-4 text-[#C99B56]" />
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
-                2. Map Location
+                2. Google Map Location
               </h3>
             </div>
             <ProjectMapPicker value={mapLocation} onChange={setMapLocation} />

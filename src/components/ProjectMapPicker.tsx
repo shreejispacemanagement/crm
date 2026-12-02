@@ -1,227 +1,14 @@
-import L from 'leaflet';
-import 'leaflet/dist/leaflet.css';
-import { Crosshair, ExternalLink, Loader2, MapPin, Navigation, RotateCcw, Search } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ExternalLink, Link2, Loader2, MapPin, Navigation, RotateCcw } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { auth } from '../lib/firebase.ts';
+import {
+  buildGoogleMapsOpenUrl,
+  extractGoogleMapsCoordinates,
+  isShortGoogleMapsLink,
+  isValidLatLng,
+  sanitizeSafeHttpUrl,
+} from '../lib/googleMapsLink.ts';
 import type { ProjectMapLocation } from '../types.ts';
-
-const AHMEDABAD_CENTER = { lat: 23.0225, lng: 72.5714 };
-const METRO_BIAS_CENTER = { lat: 23.08, lng: 72.58 };
-// Covers Ahmedabad & Gandhinagar metropolitan region (Bopal, Shela, Sanand, Nikol, Adalaj, GIFT City, Gandhinagar Sectors)
-const AHMEDABAD_GANDHINAGAR_BOUNDS = {
-  minLat: 22.82,
-  maxLat: 23.38,
-  minLng: 72.28,
-  maxLng: 72.88,
-};
-
-function isWithinAhmedabadGandhinagar(lat: number, lng: number): boolean {
-  return (
-    lat >= AHMEDABAD_GANDHINAGAR_BOUNDS.minLat &&
-    lat <= AHMEDABAD_GANDHINAGAR_BOUNDS.maxLat &&
-    lng >= AHMEDABAD_GANDHINAGAR_BOUNDS.minLng &&
-    lng <= AHMEDABAD_GANDHINAGAR_BOUNDS.maxLng
-  );
-}
-
-interface SearchSuggestion {
-  id: string;
-  label: string;
-  sublabel?: string;
-  lat: number;
-  lng: number;
-  osmKey?: string;
-}
-
-const createBrandPinIcon = () =>
-  L.divIcon({
-    className: 'ssm-map-pin-icon',
-    html: `<div class="w-[30px] h-[38px] flex items-center justify-center drop-shadow-md cursor-pointer">
-      <svg width="28" height="36" viewBox="0 0 28 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M14 1C6.82 1 1 6.82 1 14C1 24 14 34.5 14 34.5C14 34.5 27 24 27 14C27 6.82 21.18 1 14 1Z" fill="#16273A" stroke="#C99B56" stroke-width="2"/>
-        <circle cx="14" cy="14" r="5" fill="#C99B56"/>
-      </svg>
-    </div>`,
-    iconSize: [30, 38],
-    iconAnchor: [15, 37],
-  });
-
-function parseCoordinateInput(raw: string): { lat: number; lng: number } | null {
-  const match = raw.trim().match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)$/);
-  if (!match) return null;
-  const lat = Number(match[1]);
-  const lng = Number(match[2]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
-  return { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
-}
-
-function dedupeSuggestions(items: SearchSuggestion[]): SearchSuggestion[] {
-  const seen = new Set<string>();
-  const out: SearchSuggestion[] = [];
-  for (const item of items) {
-    const key = `${item.label.toLowerCase()}::${(item.sublabel || '').toLowerCase()}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
-    if (out.length >= 8) break;
-  }
-  return out;
-}
-
-async function searchPlacesFree(queryText: string, signal: AbortSignal): Promise<SearchSuggestion[]> {
-  const coordMatch = parseCoordinateInput(queryText);
-  if (coordMatch) {
-    return [
-      {
-        id: `coord_${coordMatch.lat}_${coordMatch.lng}`,
-        label: `Coordinates: ${coordMatch.lat.toFixed(5)}, ${coordMatch.lng.toFixed(5)}`,
-        sublabel: 'Jump directly to latitude & longitude',
-        lat: coordMatch.lat,
-        lng: coordMatch.lng,
-      },
-    ];
-  }
-
-  const bboxStr = `${AHMEDABAD_GANDHINAGAR_BOUNDS.minLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.minLat},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLat}`;
-
-  // Primary: Photon restricted strictly to Ahmedabad & Gandhinagar bbox (no API key required)
-  try {
-    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(
-      queryText
-    )}&bbox=${bboxStr}&lat=${METRO_BIAS_CENTER.lat}&lon=${METRO_BIAS_CENTER.lng}&limit=12&lang=en`;
-    const res = await fetch(photonUrl, { signal });
-    if (res.ok) {
-      const json = (await res.json()) as {
-        features?: Array<{
-          geometry?: { coordinates?: [number, number] };
-          properties?: {
-            osm_id?: number | string;
-            osm_type?: string;
-            name?: string;
-            street?: string;
-            housenumber?: string;
-            suburb?: string;
-            district?: string;
-            city?: string;
-            state?: string;
-            country?: string;
-          };
-        }>;
-      };
-      const items: SearchSuggestion[] = [];
-      for (const feat of json.features || []) {
-        const coords = feat.geometry?.coordinates;
-        const p = feat.properties || {};
-        if (!coords || coords.length < 2) continue;
-        const lng = Number(Number(coords[0]).toFixed(6));
-        const lat = Number(Number(coords[1]).toFixed(6));
-        if (!isWithinAhmedabadGandhinagar(lat, lng)) continue;
-        const primaryParts = [p.name, [p.housenumber, p.street].filter(Boolean).join(' ')].filter(Boolean);
-        const secondaryParts = [p.suburb, p.district, p.city, p.state].filter(Boolean);
-        const label = Array.from(new Set(primaryParts)).join(', ') || secondaryParts[0] || `${lat}, ${lng}`;
-        const sublabel = Array.from(new Set(secondaryParts)).join(', ');
-        items.push({
-          id: `ph_${p.osm_type || 'n'}_${p.osm_id || `${lat}_${lng}`}_${items.length}`,
-          label,
-          sublabel: sublabel || undefined,
-          lat,
-          lng,
-          osmKey: p.osm_id ? `osm:${p.osm_type || 'N'}:${p.osm_id}` : undefined,
-        });
-      }
-      const deduped = dedupeSuggestions(items);
-      if (deduped.length > 0) return deduped;
-    }
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') throw err;
-  }
-
-  // Fallback: OpenStreetMap Nominatim bounded strictly to Ahmedabad & Gandhinagar (India)
-  try {
-    const viewbox = `${AHMEDABAD_GANDHINAGAR_BOUNDS.minLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLat},${AHMEDABAD_GANDHINAGAR_BOUNDS.maxLng},${AHMEDABAD_GANDHINAGAR_BOUNDS.minLat}`;
-    const nomUrl = `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
-      queryText
-    )}&viewbox=${viewbox}&bounded=1&countrycodes=in&limit=10&addressdetails=1`;
-    const nomRes = await fetch(nomUrl, { signal });
-    if (!nomRes.ok) return [];
-    const nomData = (await nomRes.json()) as Array<{
-      place_id?: number;
-      osm_type?: string;
-      osm_id?: number;
-      display_name?: string;
-      lat?: string;
-      lon?: string;
-    }>;
-    const filtered = (nomData || [])
-      .map((row, idx) => {
-        const lat = Number(Number(row.lat).toFixed(6));
-        const lng = Number(Number(row.lon).toFixed(6));
-        if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isWithinAhmedabadGandhinagar(lat, lng)) {
-          return null;
-        }
-        const full = (row.display_name || '').trim();
-        const [first, ...rest] = full.split(',').map((s) => s.trim());
-        return {
-          id: `nom_${row.place_id || idx}`,
-          label: first || `${lat}, ${lng}`,
-          sublabel: rest.join(', ') || undefined,
-          lat,
-          lng,
-          osmKey: row.osm_id ? `osm:${row.osm_type || 'N'}:${row.osm_id}` : undefined,
-        } as SearchSuggestion;
-      })
-      .filter((x): x is SearchSuggestion => Boolean(x));
-    return dedupeSuggestions(filtered);
-  } catch (err) {
-    if ((err as Error).name === 'AbortError') throw err;
-    return [];
-  }
-}
-
-async function reverseGeocodeFree(lat: number, lng: number): Promise<string | null> {
-  try {
-    const res = await fetch(
-      `https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}&lang=en`
-    );
-    if (res.ok) {
-      const json = (await res.json()) as {
-        features?: Array<{
-          properties?: {
-            name?: string;
-            street?: string;
-            suburb?: string;
-            district?: string;
-            city?: string;
-            state?: string;
-          };
-        }>;
-      };
-      const p = json.features?.[0]?.properties;
-      if (p) {
-        const parts = Array.from(
-          new Set([p.name, p.street, p.suburb, p.district, p.city, p.state].filter(Boolean))
-        );
-        if (parts.length > 0) return parts.join(', ');
-      }
-    }
-  } catch {
-    // fallback below
-  }
-
-  try {
-    const res = await fetch(
-      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`
-    );
-    if (res.ok) {
-      const data = (await res.json()) as { display_name?: string };
-      if (data.display_name) return data.display_name;
-    }
-  } catch {
-    // ignore reverse geocode errors
-  }
-
-  return null;
-}
 
 interface ProjectMapPickerProps {
   value: ProjectMapLocation | null;
@@ -234,335 +21,375 @@ export const ProjectMapPicker: React.FC<ProjectMapPickerProps> = ({
   value,
   onChange,
   readonly = false,
-  heightClass = 'h-72',
 }) => {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const mapRef = useRef<L.Map | null>(null);
-  const markerRef = useRef<L.Marker | null>(null);
-  const onChangeRef = useRef(onChange);
-  const valueRef = useRef(value);
-  const reverseReqIdRef = useRef(0);
+  const [linkInput, setLinkInput] = useState(value?.maps_url || '');
+  const [latInput, setLatInput] = useState(value ? String(value.lat) : '');
+  const [lngInput, setLngInput] = useState(value ? String(value.lng) : '');
+  const [labelInput, setLabelInput] = useState(value?.formatted_address || '');
+  const [resolving, setResolving] = useState(false);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  onChangeRef.current = onChange;
-  valueRef.current = value;
+  useEffect(() => {
+    setLinkInput(value?.maps_url || '');
+    setLatInput(value ? String(value.lat) : '');
+    setLngInput(value ? String(value.lng) : '');
+    setLabelInput(value?.formatted_address || '');
+  }, [value?.lat, value?.lng, value?.formatted_address, value?.maps_url]);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [searching, setSearching] = useState(false);
-  const [suggestions, setSuggestions] = useState<SearchSuggestion[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
-  const [searchError, setSearchError] = useState<string | null>(null);
-  const [locatingMe, setLocatingMe] = useState(false);
-
-  const commitPinCoordinates = async (lat: number, lng: number, presetAddress?: string, placeId?: string) => {
-    if (!onChangeRef.current) return;
-    const reqId = ++reverseReqIdRef.current;
+  const applyResolvedCoordinates = (
+    lat: number,
+    lng: number,
+    placeName?: string,
+    rawUrl?: string
+  ) => {
     const cleanLat = Number(lat.toFixed(6));
     const cleanLng = Number(lng.toFixed(6));
-    const fallbackAddr = presetAddress || `Pinned (${cleanLat.toFixed(5)}, ${cleanLng.toFixed(5)})`;
+    const safeUrl = sanitizeSafeHttpUrl(rawUrl) || value?.maps_url;
+    const nextLabel = (placeName || labelInput || '').trim() || undefined;
 
-    onChangeRef.current({
+    setLatInput(String(cleanLat));
+    setLngInput(String(cleanLng));
+    if (nextLabel) setLabelInput(nextLabel);
+
+    onChange?.({
       lat: cleanLat,
       lng: cleanLng,
-      formatted_address: fallbackAddr,
-      place_id: placeId,
+      ...(nextLabel ? { formatted_address: nextLabel } : {}),
+      ...(safeUrl ? { maps_url: safeUrl } : {}),
     });
-
-    if (!presetAddress) {
-      const resolved = await reverseGeocodeFree(cleanLat, cleanLng);
-      if (resolved && reqId === reverseReqIdRef.current && onChangeRef.current) {
-        onChangeRef.current({
-          lat: cleanLat,
-          lng: cleanLng,
-          formatted_address: resolved,
-          place_id: placeId,
-        });
-      }
-    }
   };
 
-  // Initialize Leaflet map once
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el || mapRef.current) return;
+  const resolveLinkNow = async (rawToParse: string) => {
+    const trimmed = rawToParse.trim();
+    setErrorMessage(null);
+    setStatusMessage(null);
 
-    const initial = valueRef.current;
-    const startCenter: [number, number] = initial
-      ? [initial.lat, initial.lng]
-      : [AHMEDABAD_CENTER.lat, AHMEDABAD_CENTER.lng];
-
-    const map = L.map(el, {
-      center: startCenter,
-      zoom: initial ? 15 : 12,
-      zoomControl: true,
-    });
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap contributors',
-      maxZoom: 19,
-    }).addTo(map);
-
-    if (!readonly) {
-      map.on('click', (ev: L.LeafletMouseEvent) => {
-        void commitPinCoordinates(ev.latlng.lat, ev.latlng.lng);
-      });
-    }
-
-    mapRef.current = map;
-
-    const resizeObserver = new ResizeObserver(() => {
-      map.invalidateSize();
-    });
-    resizeObserver.observe(el);
-    const timer = window.setTimeout(() => map.invalidateSize(), 150);
-
-    return () => {
-      window.clearTimeout(timer);
-      resizeObserver.disconnect();
-      markerRef.current = null;
-      map.remove();
-      mapRef.current = null;
-    };
-  }, [readonly]);
-
-  // Sync marker & map view when `value` changes
-  useEffect(() => {
-    const map = mapRef.current;
-    if (!map) return;
-
-    if (!value) {
-      if (markerRef.current) {
-        markerRef.current.remove();
-        markerRef.current = null;
-      }
+    if (!trimmed) {
+      setErrorMessage('Paste a Google Maps link or coordinates first.');
       return;
     }
 
-    const latLng: [number, number] = [value.lat, value.lng];
-
-    if (!markerRef.current) {
-      const marker = L.marker(latLng, {
-        icon: createBrandPinIcon(),
-        draggable: !readonly,
-      }).addTo(map);
-
-      if (!readonly) {
-        marker.on('dragend', () => {
-          const pos = marker.getLatLng();
-          void commitPinCoordinates(pos.lat, pos.lng);
-        });
-      }
-      markerRef.current = marker;
-    } else {
-      markerRef.current.setLatLng(latLng);
-    }
-
-    map.panTo(latLng, { animate: true });
-    if (map.getZoom() < 14) {
-      map.setZoom(15);
-    }
-  }, [value?.lat, value?.lng, readonly]);
-
-  // Debounced address search via OpenStreetMap Photon / Nominatim (no API key)
-  useEffect(() => {
-    if (readonly) return;
-    const q = searchQuery.trim();
-    if (q.length < 3) {
-      setSuggestions([]);
-      setSearching(false);
-      setSearchError(null);
+    // 1. Direct client-side extraction for full Google Maps URLs or "lat, lng"
+    const direct = extractGoogleMapsCoordinates(trimmed);
+    if (direct) {
+      applyResolvedCoordinates(
+        direct.lat,
+        direct.lng,
+        direct.placeName,
+        sanitizeSafeHttpUrl(trimmed) || direct.normalizedUrl
+      );
+      setStatusMessage(`Coordinates fetched: ${direct.lat.toFixed(6)}, ${direct.lng.toFixed(6)}`);
       return;
     }
 
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setSearching(true);
-      setSearchError(null);
+    // 2. Short link expansion via server (maps.app.goo.gl / goo.gl/maps)
+    if (isShortGoogleMapsLink(trimmed)) {
+      setResolving(true);
       try {
-        const results = await searchPlacesFree(q, controller.signal);
-        setSuggestions(results);
-        setShowSuggestions(true);
+        const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
+        const res = await fetch('./api/maps/resolve-link', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({ url: trimmed }),
+        });
+
+        const contentType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!contentType.includes('application/json')) {
+          throw new Error('UNSUPPORTED_STATIC_HOST');
+        }
+
+        const data = (await res.json()) as {
+          lat?: number;
+          lng?: number;
+          placeName?: string | null;
+          resolvedUrl?: string;
+          error?: string;
+        };
+
+        if (!res.ok || typeof data.lat !== 'number' || typeof data.lng !== 'number') {
+          setErrorMessage(
+            data.error ||
+              'Could not extract coordinates from this short link. Open it in a browser tab and paste the full google.com/maps URL.'
+          );
+          return;
+        }
+
+        applyResolvedCoordinates(
+          data.lat,
+          data.lng,
+          data.placeName || undefined,
+          data.resolvedUrl || trimmed
+        );
+        setStatusMessage(`Coordinates fetched: ${data.lat.toFixed(6)}, ${data.lng.toFixed(6)}`);
       } catch (err) {
-        if ((err as Error).name !== 'AbortError') {
-          setSuggestions([]);
-          setSearchError('Search temporarily unavailable. Click directly on the map to drop a pin.');
+        const msg = err instanceof Error ? err.message : '';
+        if (msg === 'UNSUPPORTED_STATIC_HOST') {
+          setErrorMessage(
+            'Short links (maps.app.goo.gl) cannot be expanded automatically on static hosting. Open the link in your browser and paste the full google.com/maps URL from the address bar.'
+          );
+        } else {
+          setErrorMessage(
+            'Unable to resolve short link automatically. Open the link in Google Maps and paste the full google.com/maps URL from the address bar.'
+          );
         }
       } finally {
-        setSearching(false);
+        setResolving(false);
       }
-    }, 350);
-
-    return () => {
-      window.clearTimeout(timer);
-      controller.abort();
-    };
-  }, [searchQuery, readonly]);
-
-  const handleSelectSuggestion = (item: SearchSuggestion) => {
-    const fullAddress = item.sublabel ? `${item.label}, ${item.sublabel}` : item.label;
-    setSearchQuery(item.label);
-    setShowSuggestions(false);
-    setSuggestions([]);
-    if (mapRef.current) {
-      mapRef.current.setView([item.lat, item.lng], 16);
+      return;
     }
-    void commitPinCoordinates(item.lat, item.lng, fullAddress, item.osmKey);
-  };
 
-  const handleUseCurrentLocation = () => {
-    if (readonly || typeof navigator === 'undefined' || !navigator.geolocation) return;
-    setLocatingMe(true);
-    setSearchError(null);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocatingMe(false);
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        if (mapRef.current) {
-          mapRef.current.setView([lat, lng], 16);
-        }
-        void commitPinCoordinates(lat, lng);
-      },
-      () => {
-        setLocatingMe(false);
-        setSearchError('Location permission denied or unavailable.');
-      },
-      { enableHighAccuracy: true, timeout: 8000 }
+    setErrorMessage(
+      'No coordinates found in this link. Please paste a full Google Maps URL containing coordinates (e.g. .../@23.0265,72.5066,17z) or enter Latitude & Longitude directly below.'
     );
   };
 
-  return (
-    <div className="space-y-2">
-      {!readonly && onChange && (
-        <div className="relative z-20">
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737373]" />
-              <input
-                type="text"
-                value={searchQuery}
-                onFocus={() => {
-                  if (suggestions.length > 0) setShowSuggestions(true);
-                }}
-                onBlur={() => {
-                  window.setTimeout(() => setShowSuggestions(false), 180);
-                }}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    if (suggestions.length > 0) {
-                      handleSelectSuggestion(suggestions[0]);
-                    }
-                  }
-                }}
-                placeholder="Search Ahmedabad / Gandhinagar area, road, landmark, or paste lat, lng..."
-                className="w-full rounded-lg border border-[#E2E8F0] bg-white pl-8 pr-8 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
-              />
-              {searching && (
-                <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[#C99B56]" />
-              )}
-            </div>
+  const handleLinkChange = (nextVal: string) => {
+    setLinkInput(nextVal);
+    setErrorMessage(null);
+    setStatusMessage(null);
 
-            {typeof navigator !== 'undefined' && 'geolocation' in navigator && (
-              <button
-                type="button"
-                onClick={handleUseCurrentLocation}
-                disabled={locatingMe}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-[11px] font-semibold text-[#16273A] hover:bg-[#F8FAFC] disabled:opacity-60 dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white dark:hover:bg-[#1A2C40]"
-              >
-                {locatingMe ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#C99B56]" />
-                ) : (
-                  <Crosshair className="h-3.5 w-3.5 text-[#C99B56]" />
-                )}
-                Current Location
-              </button>
+    const trimmed = nextVal.trim();
+    if (!trimmed) return;
+
+    const direct = extractGoogleMapsCoordinates(trimmed);
+    if (direct) {
+      applyResolvedCoordinates(
+        direct.lat,
+        direct.lng,
+        direct.placeName,
+        sanitizeSafeHttpUrl(trimmed) || direct.normalizedUrl
+      );
+      setStatusMessage(`Coordinates fetched: ${direct.lat.toFixed(6)}, ${direct.lng.toFixed(6)}`);
+    } else if (isShortGoogleMapsLink(trimmed)) {
+      void resolveLinkNow(trimmed);
+    }
+  };
+
+  const handleManualCoordsOrLabelChange = (
+    nextLatStr: string,
+    nextLngStr: string,
+    nextLabel: string
+  ) => {
+    setLatInput(nextLatStr);
+    setLngInput(nextLngStr);
+    setLabelInput(nextLabel);
+    setErrorMessage(null);
+
+    const lat = Number(nextLatStr);
+    const lng = Number(nextLngStr);
+    if (nextLatStr.trim() && nextLngStr.trim() && isValidLatLng(lat, lng)) {
+      const safeUrl = sanitizeSafeHttpUrl(linkInput);
+      onChange?.({
+        lat: Number(lat.toFixed(6)),
+        lng: Number(lng.toFixed(6)),
+        ...(nextLabel.trim() ? { formatted_address: nextLabel.trim() } : {}),
+        ...(safeUrl ? { maps_url: safeUrl } : {}),
+      });
+    } else if (!nextLatStr.trim() && !nextLngStr.trim() && !linkInput.trim()) {
+      onChange?.(null);
+    }
+  };
+
+  const handleClear = () => {
+    setLinkInput('');
+    setLatInput('');
+    setLngInput('');
+    setLabelInput('');
+    setStatusMessage(null);
+    setErrorMessage(null);
+    onChange?.(null);
+  };
+
+  if (readonly) {
+    if (!value) {
+      return (
+        <div className="rounded-xl border border-dashed border-[#E2E8F0] bg-[#F8FAFC] p-4 text-xs text-[#737373] dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-[#A3A3A3]">
+          No Google Map location saved for this project.
+        </div>
+      );
+    }
+
+    const openUrl = buildGoogleMapsOpenUrl(value);
+    return (
+      <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 p-4 space-y-3 dark:border-[#1E3349] dark:bg-[#0C141E]/70">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            {value.formatted_address && (
+              <div className="text-xs font-semibold text-[#16273A] dark:text-white break-words">
+                {value.formatted_address}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#525252] dark:text-[#A3A3A3]">
+              <span>
+                Latitude:{' '}
+                <strong className="font-mono-tabular text-[#16273A] dark:text-white">
+                  {value.lat.toFixed(6)}
+                </strong>
+              </span>
+              <span>
+                Longitude:{' '}
+                <strong className="font-mono-tabular text-[#16273A] dark:text-white">
+                  {value.lng.toFixed(6)}
+                </strong>
+              </span>
+            </div>
+            {value.maps_url && (
+              <div className="text-[11px] text-[#737373] truncate max-w-full" title={value.maps_url}>
+                {value.maps_url}
+              </div>
             )}
           </div>
 
-          {showSuggestions && suggestions.length > 0 && (
-            <div className="absolute left-0 right-0 top-full mt-1 max-h-56 overflow-y-auto rounded-xl border border-[#E2E8F0] bg-white shadow-lg dark:border-[#1E3349] dark:bg-[#121E2C]">
-              {suggestions.map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onMouseDown={(ev) => {
-                    ev.preventDefault();
-                    handleSelectSuggestion(s);
-                  }}
-                  className="w-full flex items-start gap-2 border-b border-[#F1F5F9] px-3 py-2 text-left text-xs hover:bg-[#FBF6EE] last:border-b-0 dark:border-[#1E3349] dark:hover:bg-[#1A2C40]"
-                >
-                  <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#C99B56]" />
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[#16273A] dark:text-white truncate">{s.label}</div>
-                    {s.sublabel && (
-                      <div className="text-[11px] text-[#737373] dark:text-[#A3A3A3] truncate">{s.sublabel}</div>
-                    )}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
+          <a
+            href={openUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#16273A] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1E3349] shrink-0 dark:bg-[#C99B56] dark:text-[#16273A] dark:hover:bg-[#D4AD72]"
+          >
+            <Navigation className="h-3.5 w-3.5" /> Open in Google Maps <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+      </div>
+    );
+  }
 
-          {showSuggestions && !searching && searchQuery.trim().length >= 3 && suggestions.length === 0 && !searchError && (
-            <div className="absolute left-0 right-0 top-full mt-1 rounded-xl border border-[#E2E8F0] bg-white px-3 py-2.5 text-[11px] text-[#737373] shadow-lg dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-[#A3A3A3]">
-              No matching location found in Ahmedabad &amp; Gandhinagar. Try a nearby road/area name or click directly on the map.
-            </div>
-          )}
+  return (
+    <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/60 p-4 space-y-3 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+      <div>
+        <label className="block text-[11px] font-semibold text-[#525252] dark:text-[#A3A3A3] mb-1">
+          Google Maps Location Link
+        </label>
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+          <div className="relative flex-1 min-w-[220px]">
+            <Link2 className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#737373]" />
+            <input
+              type="text"
+              value={linkInput}
+              onChange={(e) => handleLinkChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void resolveLinkNow(linkInput);
+                }
+              }}
+              placeholder="Paste Google Maps link (e.g. https://www.google.com/maps/place/.../@23.0265,72.5066,17z or https://maps.app.goo.gl/...)"
+              className="w-full rounded-lg border border-[#E2E8F0] bg-white pl-8 pr-3 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={resolving || !linkInput.trim()}
+            onClick={() => void resolveLinkNow(linkInput)}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[#16273A] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1E3349] disabled:opacity-50 shrink-0 dark:bg-[#C99B56] dark:text-[#16273A] dark:hover:bg-[#D4AD72]"
+          >
+            {resolving ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <MapPin className="h-3.5 w-3.5" />
+            )}
+            {resolving ? 'Fetching...' : 'Fetch Coordinates'}
+          </button>
+        </div>
+        <p className="mt-1 text-[10px] text-[#737373] dark:text-[#A3A3A3]">
+          Copy the project URL from Google Maps and paste it above — latitude and longitude will be extracted automatically.
+        </p>
+      </div>
 
-          {searchError && (
-            <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-300">{searchError}</p>
-          )}
+      {statusMessage && (
+        <div className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-medium text-emerald-800 dark:border-emerald-900/40 dark:bg-emerald-950/30 dark:text-emerald-300">
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+          <span>{statusMessage}</span>
         </div>
       )}
 
-      <div
-        className={`relative z-0 isolate w-full ${heightClass} rounded-xl overflow-hidden border border-[#E2E8F0] dark:border-[#1E3349] bg-[#F1F5F9] dark:bg-[#0C141E]`}
-      >
-        <div ref={containerRef} className="w-full h-full" />
+      {errorMessage && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-300">
+          {errorMessage}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+        <div>
+          <label className="block text-[11px] font-semibold text-[#525252] dark:text-[#A3A3A3] mb-1">
+            Latitude
+          </label>
+          <input
+            type="number"
+            step="any"
+            value={latInput}
+            onChange={(e) => handleManualCoordsOrLabelChange(e.target.value, lngInput, labelInput)}
+            placeholder="e.g. 23.026564"
+            className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-mono-tabular text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+          />
+        </div>
+        <div>
+          <label className="block text-[11px] font-semibold text-[#525252] dark:text-[#A3A3A3] mb-1">
+            Longitude
+          </label>
+          <input
+            type="number"
+            step="any"
+            value={lngInput}
+            onChange={(e) => handleManualCoordsOrLabelChange(latInput, e.target.value, labelInput)}
+            placeholder="e.g. 72.506642"
+            className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs font-mono-tabular text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="block text-[11px] font-semibold text-[#525252] dark:text-[#A3A3A3] mb-1">
+            Location Label / Address (Optional)
+          </label>
+          <input
+            type="text"
+            value={labelInput}
+            onChange={(e) => handleManualCoordsOrLabelChange(latInput, lngInput, e.target.value)}
+            placeholder="Auto-filled from link or type address landmark"
+            className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+          />
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#525252] dark:text-[#A3A3A3]">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <MapPin className="h-3.5 w-3.5 shrink-0 text-[#C99B56]" />
-          {value ? (
-            <span className="truncate">
-              {value.formatted_address ? `${value.formatted_address} · ` : ''}
-              <span className="font-mono-tabular">
-                {value.lat.toFixed(5)}, {value.lng.toFixed(5)}
+      {(value || linkInput.trim()) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+          <div className="flex items-center gap-1.5 text-[#525252] dark:text-[#A3A3A3]">
+            <MapPin className="h-3.5 w-3.5 text-[#C99B56]" />
+            {value ? (
+              <span>
+                Saved coordinates:{' '}
+                <span className="font-mono-tabular font-semibold text-[#16273A] dark:text-white">
+                  {value.lat.toFixed(6)}, {value.lng.toFixed(6)}
+                </span>
               </span>
-            </span>
-          ) : (
-            <span>
-              {readonly
-                ? 'No map pin saved for this project.'
-                : 'Search above or click anywhere on the map to drop the project pin (drag pin to fine-tune).'}
-            </span>
-          )}
-        </div>
+            ) : (
+              <span>Coordinates not yet extracted.</span>
+            )}
+          </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {value && (
-            <a
-              href={`https://www.openstreetmap.org/?mlat=${value.lat}&mlon=${value.lng}#map=16/${value.lat}/${value.lng}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 font-semibold text-[#16273A] hover:underline dark:text-[#C99B56]"
-            >
-              <Navigation className="h-3 w-3" /> Open Map <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
-          {!readonly && value && onChange && (
+          <div className="flex items-center gap-2">
+            {value && (
+              <a
+                href={buildGoogleMapsOpenUrl(value)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-semibold text-[#16273A] hover:underline dark:text-[#C99B56]"
+              >
+                <Navigation className="h-3 w-3" /> Open in Google Maps <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
             <button
               type="button"
-              onClick={() => onChange(null)}
-              className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] px-2 py-0.5 text-[11px] font-medium hover:bg-[#F8FAFC] dark:border-[#1E3349] dark:hover:bg-[#1A2C40]"
+              onClick={handleClear}
+              className="inline-flex items-center gap-1 rounded border border-[#E2E8F0] px-2 py-0.5 text-[11px] font-medium hover:bg-white dark:border-[#1E3349] dark:hover:bg-[#1A2C40]"
             >
-              <RotateCcw className="h-3 w-3" /> Clear Pin
+              <RotateCcw className="h-3 w-3" /> Clear
             </button>
-          )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };

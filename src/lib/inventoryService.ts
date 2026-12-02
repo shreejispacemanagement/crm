@@ -12,6 +12,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
+import { sanitizeSafeHttpUrl } from './googleMapsLink.ts';
 import {
   BUILDING_AGE_OPTIONS,
   INVENTORY_AREA_UOMS,
@@ -125,11 +126,13 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
     const lat = Number(locObj.lat);
     const lng = Number(locObj.lng);
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      const safeMapsUrl = locObj.maps_url ? sanitizeSafeHttpUrl(String(locObj.maps_url)) : undefined;
       googleMapLocation = {
         lat,
         lng,
         formatted_address: locObj.formatted_address ? String(locObj.formatted_address) : undefined,
         place_id: locObj.place_id ? String(locObj.place_id) : undefined,
+        ...(safeMapsUrl ? { maps_url: safeMapsUrl } : {}),
       };
     }
   }
@@ -486,11 +489,13 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     const lat = Number(loc.lat);
     const lng = Number(loc.lng);
     if (Number.isFinite(lat) && Number.isFinite(lng)) {
+      const safeMapsUrl = loc.maps_url ? sanitizeSafeHttpUrl(String(loc.maps_url)) : undefined;
       googleMapLocation = {
         lat,
         lng,
         ...(loc.formatted_address ? { formatted_address: String(loc.formatted_address).slice(0, 300) } : {}),
         ...(loc.place_id ? { place_id: String(loc.place_id).slice(0, 160) } : {}),
+        ...(safeMapsUrl ? { maps_url: safeMapsUrl } : {}),
       };
     }
   }

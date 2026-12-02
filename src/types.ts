@@ -394,6 +394,7 @@ export interface ProjectMapLocation {
   lng: number;
   formatted_address?: string;
   place_id?: string;
+  maps_url?: string;
 }
 
 export interface ProjectDeveloperContact {
