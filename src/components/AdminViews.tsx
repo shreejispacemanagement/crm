@@ -756,12 +756,16 @@ export const DeletedLeadsView: React.FC<{
 }> = ({ onOpenLead, onRestored }) => {
   const [leads, setLeads] = useState<LeadRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
+    setError(null);
     try {
       const res = await apiFetch<{ leads: LeadRecord[] }>('/api/leads?deleted=true&all=true');
       setLeads(res.leads);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to load deleted leads.');
     } finally {
       setLoading(false);
     }
@@ -772,9 +776,14 @@ export const DeletedLeadsView: React.FC<{
   }, []);
 
   const handleRestore = async (id: string) => {
-    await apiFetch(`/api/leads/${id}/restore`, { method: 'POST' });
-    await load();
-    onRestored();
+    setError(null);
+    try {
+      await apiFetch(`/api/leads/${id}/restore`, { method: 'POST' });
+      await load();
+      onRestored();
+    } catch (err) {
+      setError((err as Error).message || 'Unable to restore lead.');
+    }
   };
 
   return (
@@ -785,6 +794,15 @@ export const DeletedLeadsView: React.FC<{
           Soft-deleted leads excluded from normal pipelines and dashboards. Sequential SSM IDs are never reused.
         </p>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-50 px-3.5 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="font-semibold underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden dark:border-[#1E3349] dark:bg-[#121E2C]">
         <div className="overflow-x-auto">
@@ -857,13 +875,37 @@ export const AuditLogsView: React.FC<{ user: UserProfile; onOpenLead: (id: strin
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [exportLogs, setExportLogs] = useState<Array<Record<string, unknown>>>([]);
   const [loginHistory, setLoginHistory] = useState<Array<Record<string, unknown>>>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    apiFetch<{ logs: AuditLogEntry[] }>('/api/audit-logs').then((r) => setAuditLogs(r.logs));
+    let active = true;
+    setError(null);
+    apiFetch<{ logs: AuditLogEntry[] }>('/api/audit-logs')
+      .then((r) => {
+        if (active) setAuditLogs(r.logs);
+      })
+      .catch((err) => {
+        if (active) setError((err as Error).message || 'Unable to load audit logs.');
+      });
     if (isAdmin) {
-      apiFetch<{ logs: Array<Record<string, unknown>> }>('/api/export-logs').then((r) => setExportLogs(r.logs));
-      apiFetch<{ history: Array<Record<string, unknown>> }>('/api/login-history').then((r) => setLoginHistory(r.history));
+      apiFetch<{ logs: Array<Record<string, unknown>> }>('/api/export-logs')
+        .then((r) => {
+          if (active) setExportLogs(r.logs);
+        })
+        .catch((err) => {
+          if (active) setError((err as Error).message || 'Unable to load export logs.');
+        });
+      apiFetch<{ history: Array<Record<string, unknown>> }>('/api/login-history')
+        .then((r) => {
+          if (active) setLoginHistory(r.history);
+        })
+        .catch((err) => {
+          if (active) setError((err as Error).message || 'Unable to load login history.');
+        });
     }
+    return () => {
+      active = false;
+    };
   }, [isAdmin]);
 
   return (
@@ -874,6 +916,15 @@ export const AuditLogsView: React.FC<{ user: UserProfile; onOpenLead: (id: strin
           Immutable field-level audit trail {isAdmin ? ', export activity log, and login/logout history' : 'for your assigned leads'}
         </p>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-50 px-3.5 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="font-semibold underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {isAdmin && (
         <div className="inline-flex rounded-lg border border-[#E2E8F0] bg-white p-0.5 dark:border-[#1E3349] dark:bg-[#121E2C]">
@@ -1077,12 +1128,18 @@ export const ProfileSettingsView: React.FC<{
   };
 
   const handleRemoveLogo = async () => {
-    const res = await apiFetch<CompanySettings>('/api/settings', {
-      method: 'PATCH',
-      body: JSON.stringify({ company_logo: null }),
-    });
-    onSettingsUpdated(res);
-    setMsg('Company logo removed; fallback app name active.');
+    setError(null);
+    setMsg(null);
+    try {
+      const res = await apiFetch<CompanySettings>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ company_logo: null }),
+      });
+      onSettingsUpdated(res);
+      setMsg('Company logo removed; fallback app name active.');
+    } catch (err) {
+      setError((err as Error).message || 'Unable to reset company logo.');
+    }
   };
 
   return (

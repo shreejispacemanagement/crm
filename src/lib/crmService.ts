@@ -78,6 +78,38 @@ function toFiniteNumberOrNull(val: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function parseOptionalNonNegNumber(raw: unknown, label: string): number | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) throw new Error(`${label} must be a valid number.`);
+  if (n < 0) throw new Error(`${label} cannot be negative.`);
+  return n;
+}
+
+function safeDateBoundIso(dateStr: string | undefined, endOfDay: boolean): string | null {
+  const s = (dateStr || '').trim();
+  if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const d = new Date(`${s}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}`);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString();
+}
+
+function parseScheduledDateTimeIso(dateStr: string, timeStr: string): string {
+  const dStr = dateStr.trim();
+  const tStr = timeStr.trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dStr)) {
+    throw new Error('Scheduled Date must be in YYYY-MM-DD format.');
+  }
+  if (!/^\d{2}:\d{2}(:\d{2})?$/.test(tStr)) {
+    throw new Error('Scheduled Time must be in HH:MM format.');
+  }
+  const normalizedTime = tStr.length === 5 ? `${tStr}:00` : tStr;
+  const dt = new Date(`${dStr}T${normalizedTime}`);
+  if (Number.isNaN(dt.getTime())) {
+    throw new Error('Scheduled Date & Time is invalid.');
+  }
+  return dt.toISOString();
+}
+
 export function resolveDateRange(
   preset: DatePreset | string,
   customStart?: string,
@@ -124,8 +156,8 @@ export function resolveDateRange(
     }
     case 'custom':
       return {
-        start: customStart ? new Date(`${customStart}T00:00:00`).toISOString() : null,
-        end: customEnd ? new Date(`${customEnd}T23:59:59.999`).toISOString() : null,
+        start: safeDateBoundIso(customStart, false),
+        end: safeDateBoundIso(customEnd, true),
       };
     case 'all_time':
     default:
@@ -1646,7 +1678,10 @@ export async function dispatchCrmRequest<T = unknown>(
       await updateDoc(doc(db, 'users', userUid), updates);
       if (dirUpdates.full_name || dirUpdates.designation) {
         const dirId = user.invite_id || userUid;
-        await updateDoc(doc(db, 'employeeDirectory', dirId), dirUpdates).catch(() => {});
+        await updateDoc(doc(db, 'employeeDirectory', dirId), {
+          ...dirUpdates,
+          uid: userUid,
+        }).catch(() => {});
       }
       const freshSnap = await getDoc(doc(db, 'users', userUid));
       return { user: mapUserDoc(userUid, freshSnap.data() as Record<string, unknown>) } as T;
@@ -1744,7 +1779,11 @@ export async function dispatchCrmRequest<T = unknown>(
     }
     const maxOrder = existing.filter((m) => m.category === category).reduce((mx, m) => Math.max(mx, m.sort_order), 0);
     const id = uidGen(category);
-    const sortOrder = body.sort_order !== undefined && body.sort_order !== '' ? Number(body.sort_order) : maxOrder + 1;
+    const parsedSort = toFiniteNumberOrNull(body.sort_order);
+    if (body.sort_order !== undefined && body.sort_order !== '' && parsedSort === null) {
+      throw new Error('Sort Order must be a valid number.');
+    }
+    const sortOrder = parsedSort ?? maxOrder + 1;
     try {
       await setDoc(doc(db, 'masters', id), {
         id,
@@ -1801,7 +1840,11 @@ export async function dispatchCrmRequest<T = unknown>(
           throw new Error('This locality is used by existing projects. Deactivate it instead of deleting.');
         }
       }
-      await deleteDoc(ref);
+      try {
+        await deleteDoc(ref);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, `masters/${masterId}`);
+      }
       await writeAudit({
         entityType: 'master',
         entityId: masterId,
@@ -1815,14 +1858,22 @@ export async function dispatchCrmRequest<T = unknown>(
 
     const updates: Record<string, unknown> = { updatedAt: serverTimestamp() };
     if (body.name !== undefined && String(body.name).trim()) updates.name = String(body.name).trim().slice(0, 120);
-    if (body.sort_order !== undefined) updates.sort_order = Number(body.sort_order);
+    if (body.sort_order !== undefined) {
+      const parsedSort = toFiniteNumberOrNull(body.sort_order);
+      if (parsedSort === null) throw new Error('Sort Order must be a valid number.');
+      updates.sort_order = parsedSort;
+    }
     if (body.is_active !== undefined) {
       if (existing.is_terminal === 1 && !body.is_active) {
         throw new Error('Terminal stages cannot be deactivated.');
       }
       updates.is_active = Boolean(body.is_active);
     }
-    await updateDoc(ref, updates);
+    try {
+      await updateDoc(ref, updates);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `masters/${masterId}`);
+    }
     await writeAudit({
       entityType: 'master',
       entityId: masterId,
@@ -1928,13 +1979,17 @@ export async function dispatchCrmRequest<T = unknown>(
 
       const acts = await fetchAuthorizedActivities(user);
       for (const l of ownedActiveLeads) {
-        await updateDoc(doc(db, 'leads', l.id), {
-          assigned_to: recipient.id,
-          assigned_to_uid: recipient.uid || null,
-          assigned_to_email: recipient.email.toLowerCase(),
-          assigned_to_name: recipient.full_name,
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'leads', l.id), {
+            assigned_to: recipient.id,
+            assigned_to_uid: recipient.uid || null,
+            assigned_to_email: recipient.email.toLowerCase(),
+            assigned_to_name: recipient.full_name,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `leads/${l.id}`);
+        }
         await syncMobileLookup({
           id: l.id,
           lead_code: l.lead_code,
@@ -1949,13 +2004,17 @@ export async function dispatchCrmRequest<T = unknown>(
         });
         const pendingActs = acts.filter((a) => a.lead_id === l.id && a.status === 'Pending');
         for (const a of pendingActs) {
-          await updateDoc(doc(db, 'activities', a.id), {
-            assigned_to: recipient.id,
-            assigned_to_uid: recipient.uid || null,
-            assigned_to_email: recipient.email.toLowerCase(),
-            assigned_to_name: recipient.full_name,
-            updatedAt: serverTimestamp(),
-          });
+          try {
+            await updateDoc(doc(db, 'activities', a.id), {
+              assigned_to: recipient.id,
+              assigned_to_uid: recipient.uid || null,
+              assigned_to_email: recipient.email.toLowerCase(),
+              assigned_to_name: recipient.full_name,
+              updatedAt: serverTimestamp(),
+            });
+          } catch (error) {
+            handleFirestoreError(error, OperationType.UPDATE, `activities/${a.id}`);
+          }
         }
         await writeTimeline(
           l.id,
@@ -1987,7 +2046,11 @@ export async function dispatchCrmRequest<T = unknown>(
     }
 
     if (target.uid) {
-      await updateDoc(doc(db, 'users', target.uid), { status: 'inactive', updatedAt: serverTimestamp() });
+      try {
+        await updateDoc(doc(db, 'users', target.uid), { status: 'inactive', updatedAt: serverTimestamp() });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${target.uid}`);
+      }
       await deleteDoc(doc(db, 'admins', target.uid)).catch(() => {});
     }
     const invId = target.invite_id || (target.is_pending_claim ? target.id : null);
@@ -2047,18 +2110,22 @@ export async function dispatchCrmRequest<T = unknown>(
     }
 
     if (target.uid) {
-      await updateDoc(doc(db, 'users', target.uid), updates);
-      const nextRole = (updates.role as string) || target.role;
-      const nextStatus = (updates.status as string) || target.status;
-      if (nextRole === 'super_admin' && nextStatus === 'active') {
-        await setDoc(doc(db, 'admins', target.uid), {
-          uid: target.uid,
-          email: String(updates.email || target.email).toLowerCase(),
-          grantedBy: userUid,
-          createdAt: serverTimestamp(),
-        });
-      } else {
-        await deleteDoc(doc(db, 'admins', target.uid)).catch(() => {});
+      try {
+        await updateDoc(doc(db, 'users', target.uid), updates);
+        const nextRole = (updates.role as string) || target.role;
+        const nextStatus = (updates.status as string) || target.status;
+        if (nextRole === 'super_admin' && nextStatus === 'active') {
+          await setDoc(doc(db, 'admins', target.uid), {
+            uid: target.uid,
+            email: String(updates.email || target.email).toLowerCase(),
+            grantedBy: userUid,
+            createdAt: serverTimestamp(),
+          });
+        } else {
+          await deleteDoc(doc(db, 'admins', target.uid)).catch(() => {});
+        }
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `users/${target.uid}`);
       }
     }
     const invId = target.invite_id || (target.is_pending_claim ? target.id : null);
@@ -2113,21 +2180,29 @@ export async function dispatchCrmRequest<T = unknown>(
   }
 
   if (path === '/api/notifications/read-all' && method === 'POST') {
-    const snap = await getDocs(query(collection(db, 'notifications'), where('user_email', '==', user.email.toLowerCase())));
-    const b = writeBatch(db);
-    snap.docs.forEach((d) => {
-      if (!d.data().is_read) {
-        b.update(d.ref, { is_read: true, updatedAt: serverTimestamp() });
-      }
-    });
-    await b.commit();
-    return { ok: true } as T;
+    try {
+      const snap = await getDocs(query(collection(db, 'notifications'), where('user_email', '==', user.email.toLowerCase())));
+      const b = writeBatch(db);
+      snap.docs.forEach((d) => {
+        if (!d.data().is_read) {
+          b.update(d.ref, { is_read: true, updatedAt: serverTimestamp() });
+        }
+      });
+      await b.commit();
+      return { ok: true } as T;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, 'notifications');
+    }
   }
 
   if (path.startsWith('/api/notifications/') && path.endsWith('/read') && method === 'POST') {
     const notifId = path.split('/')[3];
-    await updateDoc(doc(db, 'notifications', notifId), { is_read: true, updatedAt: serverTimestamp() });
-    return { ok: true } as T;
+    try {
+      await updateDoc(doc(db, 'notifications', notifId), { is_read: true, updatedAt: serverTimestamp() });
+      return { ok: true } as T;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `notifications/${notifId}`);
+    }
   }
 
   // ---- DUPLICATE CHECK ----
@@ -2350,7 +2425,7 @@ export async function dispatchCrmRequest<T = unknown>(
       const fType = String(body.first_followup_type || 'Follow-up Call');
       const fDate = String(body.first_followup_date);
       const fTime = String(body.first_followup_time);
-      const fIso = new Date(`${fDate}T${fTime}:00`).toISOString();
+      const fIso = parseScheduledDateTimeIso(fDate, fTime);
       const fDesc = body.first_followup_remarks ? String(body.first_followup_remarks).trim() : 'Initial follow-up planned';
       const actId = uidGen('act');
       try {
@@ -2519,39 +2594,31 @@ export async function dispatchCrmRequest<T = unknown>(
       const nextMobile = body.mobile !== undefined ? String(body.mobile).trim() : existing.mobile;
       if (!isValidIndianMobile(nextMobile)) throw new Error('Mobile Number must be a valid 10-digit Indian mobile.');
       const nextBudgetFrom =
-        body.budget_from !== undefined ? (body.budget_from === '' || body.budget_from === null ? null : Number(body.budget_from)) : existing.budget_from;
+        body.budget_from !== undefined ? parseOptionalNonNegNumber(body.budget_from, 'Budget From') : existing.budget_from;
       const nextBudgetTo =
-        body.budget_to !== undefined ? (body.budget_to === '' || body.budget_to === null ? null : Number(body.budget_to)) : existing.budget_to;
+        body.budget_to !== undefined ? parseOptionalNonNegNumber(body.budget_to, 'Budget To') : existing.budget_to;
       if (nextBudgetFrom !== null && nextBudgetTo !== null && nextBudgetFrom > nextBudgetTo) {
         throw new Error('Budget From cannot exceed Budget To.');
       }
       const nextMinArea =
-        body.min_area !== undefined ? (body.min_area === '' || body.min_area === null ? null : Number(body.min_area)) : existing.min_area;
+        body.min_area !== undefined ? parseOptionalNonNegNumber(body.min_area, 'Minimum Area') : existing.min_area;
       const nextMaxArea =
-        body.max_area !== undefined ? (body.max_area === '' || body.max_area === null ? null : Number(body.max_area)) : existing.max_area;
+        body.max_area !== undefined ? parseOptionalNonNegNumber(body.max_area, 'Maximum Area') : existing.max_area;
       const nextMinPlotArea =
         body.min_plot_area !== undefined
-          ? body.min_plot_area === '' || body.min_plot_area === null
-            ? null
-            : Number(body.min_plot_area)
+          ? parseOptionalNonNegNumber(body.min_plot_area, 'Minimum Plot Area')
           : existing.min_plot_area;
       const nextMaxPlotArea =
         body.max_plot_area !== undefined
-          ? body.max_plot_area === '' || body.max_plot_area === null
-            ? null
-            : Number(body.max_plot_area)
+          ? parseOptionalNonNegNumber(body.max_plot_area, 'Maximum Plot Area')
           : existing.max_plot_area;
       const nextMinConstructionArea =
         body.min_construction_area !== undefined
-          ? body.min_construction_area === '' || body.min_construction_area === null
-            ? null
-            : Number(body.min_construction_area)
+          ? parseOptionalNonNegNumber(body.min_construction_area, 'Minimum Construction Area')
           : existing.min_construction_area;
       const nextMaxConstructionArea =
         body.max_construction_area !== undefined
-          ? body.max_construction_area === '' || body.max_construction_area === null
-            ? null
-            : Number(body.max_construction_area)
+          ? parseOptionalNonNegNumber(body.max_construction_area, 'Maximum Construction Area')
           : existing.max_construction_area;
       const nextAreaUnit = body.area_unit !== undefined ? (body.area_unit || null) : existing.area_unit;
       if (nextMinArea !== null && nextMaxArea !== null && nextMinArea > nextMaxArea) throw new Error('Minimum Area cannot exceed Maximum Area.');
@@ -2612,7 +2679,10 @@ export async function dispatchCrmRequest<T = unknown>(
           ].includes(f) &&
           val !== null
         ) {
-          val = Number(val);
+          val = parseOptionalNonNegNumber(val, f.replace(/_/g, ' '));
+          if (f === 'final_transaction_amount' && val !== null && val <= 0) {
+            throw new Error('Final Transaction Amount must be greater than zero.');
+          }
         }
         const prevVal = (existing as unknown as Record<string, unknown>)[f];
         const prevStr = prevVal === undefined || prevVal === null ? null : String(prevVal);
@@ -2661,7 +2731,11 @@ export async function dispatchCrmRequest<T = unknown>(
 
       if (Object.keys(updates).length > 0) {
         updates.updatedAt = serverTimestamp();
-        await withFirestoreRetry(() => updateDoc(doc(db, 'leads', leadId), updates));
+        try {
+          await withFirestoreRetry(() => updateDoc(doc(db, 'leads', leadId), updates));
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+        }
         if (updates.mobile && updates.mobile !== existing.mobile) {
           await deleteDoc(doc(db, 'mobileLookup', existing.mobile, 'matches', leadId)).catch(() => {});
         }
@@ -2701,39 +2775,48 @@ export async function dispatchCrmRequest<T = unknown>(
       const nowIso = new Date().toISOString();
       if (nextMeta.terminal_outcome === 'won' || nextMeta.system_key === 'booking_done') {
         const { booking_date, booking_project_name, final_transaction_amount, brokerage_amount, brokerage_percentage, payment_status, booking_remarks } = body;
+        const txAmount = toFiniteNumberOrNull(final_transaction_amount);
+        const brkAmount = toFiniteNumberOrNull(brokerage_amount);
+        const brkPct = toFiniteNumberOrNull(brokerage_percentage);
         if (
           !booking_date ||
-          !booking_project_name ||
-          final_transaction_amount === undefined ||
-          final_transaction_amount === '' ||
-          brokerage_amount === undefined ||
-          brokerage_amount === '' ||
-          brokerage_percentage === undefined ||
-          brokerage_percentage === '' ||
+          !String(booking_project_name || '').trim() ||
+          txAmount === null ||
+          txAmount <= 0 ||
+          brkAmount === null ||
+          brkAmount < 0 ||
+          brkPct === null ||
+          brkPct < 0 ||
           !['Pending', 'Partially Paid', 'Paid'].includes(String(payment_status))
         ) {
-          throw new Error('All mandatory Booking Done fields (Date, Project, Amounts, %, Payment Status) are required.');
+          throw new Error(
+            'All mandatory Booking Done fields (Date, Project, Final Amount > 0, Brokerage >= 0, % >= 0, Payment Status) are required.'
+          );
         }
 
-        await updateDoc(doc(db, 'leads', leadId), {
-          stage: nextMeta.name,
-          is_terminal_stage: true,
-          is_inactive: false,
-          inactive_since: null,
-          booking_date: String(booking_date),
-          booking_project_name: String(booking_project_name).trim().slice(0, 200),
-          final_transaction_amount: Number(final_transaction_amount),
-          brokerage_amount: Number(brokerage_amount),
-          brokerage_percentage: Number(brokerage_percentage),
-          payment_status: String(payment_status),
-          booking_remarks: booking_remarks ? String(booking_remarks).trim().slice(0, 2000) : null,
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'leads', leadId), {
+            stage: nextMeta.name,
+            is_terminal_stage: true,
+            is_inactive: false,
+            inactive_since: null,
+            booking_date: String(booking_date),
+            booking_project_name: String(booking_project_name).trim().slice(0, 200),
+            final_transaction_amount: txAmount,
+            brokerage_amount: brkAmount,
+            brokerage_percentage: brkPct,
+            payment_status: String(payment_status),
+            booking_remarks: booking_remarks ? String(booking_remarks).trim().slice(0, 2000) : null,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+        }
 
         await writeTimeline(
           leadId,
           'Booking Done',
-          `Moved from "${existing.stage}" to "${nextMeta.name}" — Project: ${booking_project_name}, Value: INR ${Number(final_transaction_amount).toLocaleString('en-IN')}.`,
+          `Moved from "${existing.stage}" to "${nextMeta.name}" — Project: ${booking_project_name}, Value: INR ${txAmount.toLocaleString('en-IN')}.`,
           user
         );
         await writeAudit({
@@ -2754,25 +2837,29 @@ export async function dispatchCrmRequest<T = unknown>(
           leadCode: existing.lead_code,
           notifType: 'Booking Done',
           title: `Booking Done: ${existing.lead_code}`,
-          message: `${existing.customer_name} booked ${booking_project_name} (INR ${Number(final_transaction_amount).toLocaleString('en-IN')}) by ${user.full_name}.`,
+          message: `${existing.customer_name} booked ${booking_project_name} (INR ${txAmount.toLocaleString('en-IN')}) by ${user.full_name}.`,
         });
       } else if (nextMeta.terminal_outcome === 'lost' || nextMeta.system_key === 'dead') {
         const { dead_reason, dead_remarks } = body;
         if (!dead_reason || !String(dead_reason).trim()) throw new Error('Dead Reason is mandatory.');
         if (!dead_remarks || !String(dead_remarks).trim()) throw new Error('Remarks are mandatory when moving a lead to Dead.');
 
-        await updateDoc(doc(db, 'leads', leadId), {
-          stage: nextMeta.name,
-          is_terminal_stage: true,
-          is_inactive: false,
-          inactive_since: null,
-          dead_reason: String(dead_reason).trim().slice(0, 120),
-          dead_remarks: String(dead_remarks).trim().slice(0, 2000),
-          dead_by: userUid,
-          dead_by_name: user.full_name,
-          dead_at: nowIso,
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'leads', leadId), {
+            stage: nextMeta.name,
+            is_terminal_stage: true,
+            is_inactive: false,
+            inactive_since: null,
+            dead_reason: String(dead_reason).trim().slice(0, 120),
+            dead_remarks: String(dead_remarks).trim().slice(0, 2000),
+            dead_by: userUid,
+            dead_by_name: user.full_name,
+            dead_at: nowIso,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+        }
 
         await writeTimeline(
           leadId,
@@ -2801,11 +2888,15 @@ export async function dispatchCrmRequest<T = unknown>(
           message: `${existing.customer_name} marked Dead (${dead_reason}) by ${user.full_name}.`,
         });
       } else {
-        await updateDoc(doc(db, 'leads', leadId), {
-          stage: nextMeta.name,
-          is_terminal_stage: false,
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'leads', leadId), {
+            stage: nextMeta.name,
+            is_terminal_stage: false,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+        }
         await writeTimeline(leadId, 'Stage Changed', `Stage updated from "${existing.stage}" to "${nextMeta.name}".`, user);
         await writeAudit({
           entityType: 'lead',
@@ -2860,23 +2951,31 @@ export async function dispatchCrmRequest<T = unknown>(
       }
 
       const prevName = existing.assigned_to_name || 'Unassigned';
-      await updateDoc(doc(db, 'leads', leadId), {
-        assigned_to: recipient.id,
-        assigned_to_uid: recipient.uid || null,
-        assigned_to_email: recipient.email.toLowerCase(),
-        assigned_to_name: recipient.full_name,
-        updatedAt: serverTimestamp(),
-      });
-
-      const pendingActs = acts.filter((a) => a.lead_id === leadId && a.status === 'Pending');
-      for (const a of pendingActs) {
-        await updateDoc(doc(db, 'activities', a.id), {
+      try {
+        await updateDoc(doc(db, 'leads', leadId), {
           assigned_to: recipient.id,
           assigned_to_uid: recipient.uid || null,
           assigned_to_email: recipient.email.toLowerCase(),
           assigned_to_name: recipient.full_name,
           updatedAt: serverTimestamp(),
         });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+      }
+
+      const pendingActs = acts.filter((a) => a.lead_id === leadId && a.status === 'Pending');
+      for (const a of pendingActs) {
+        try {
+          await updateDoc(doc(db, 'activities', a.id), {
+            assigned_to: recipient.id,
+            assigned_to_uid: recipient.uid || null,
+            assigned_to_email: recipient.email.toLowerCase(),
+            assigned_to_name: recipient.full_name,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `activities/${a.id}`);
+        }
       }
 
       await syncMobileLookup({
@@ -2941,16 +3040,20 @@ export async function dispatchCrmRequest<T = unknown>(
       }
 
       const nowIso = new Date().toISOString();
-      await updateDoc(doc(db, 'leads', leadId), {
-        stage: targetStage.name,
-        is_terminal_stage: false,
-        is_inactive: false,
-        inactive_since: null,
-        last_qualifying_interaction_at: nowIso,
-        inactivity_notified_15: false,
-        inactivity_escalated_22: false,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(doc(db, 'leads', leadId), {
+          stage: targetStage.name,
+          is_terminal_stage: false,
+          is_inactive: false,
+          inactive_since: null,
+          last_qualifying_interaction_at: nowIso,
+          inactivity_notified_15: false,
+          inactivity_escalated_22: false,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+      }
       await syncMobileLookup({
         id: leadId,
         lead_code: existing.lead_code,
@@ -2993,17 +3096,25 @@ export async function dispatchCrmRequest<T = unknown>(
       if (!snap.exists()) throw new Error('Lead not found.');
       const existing = mapLeadDoc(snap.id, snap.data() as Record<string, unknown>);
       const nowIso = new Date().toISOString();
-      await updateDoc(doc(db, 'leads', leadId), {
-        is_deleted: true,
-        deleted_at: nowIso,
-        deleted_by: userUid,
-        deleted_by_name: user.full_name,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(doc(db, 'leads', leadId), {
+          is_deleted: true,
+          deleted_at: nowIso,
+          deleted_by: userUid,
+          deleted_by_name: user.full_name,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+      }
       // Mark related activities deleted
       const actsSnap = await getDocs(query(collection(db, 'activities'), where('lead_id', '==', leadId)));
       for (const a of actsSnap.docs) {
-        await updateDoc(a.ref, { lead_is_deleted: true, updatedAt: serverTimestamp() });
+        try {
+          await updateDoc(a.ref, { lead_is_deleted: true, updatedAt: serverTimestamp() });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `activities/${a.id}`);
+        }
       }
       await syncMobileLookup({
         id: leadId,
@@ -3039,16 +3150,24 @@ export async function dispatchCrmRequest<T = unknown>(
       const snap = await getDoc(doc(db, 'leads', leadId));
       if (!snap.exists()) throw new Error('Lead not found.');
       const existing = mapLeadDoc(snap.id, snap.data() as Record<string, unknown>);
-      await updateDoc(doc(db, 'leads', leadId), {
-        is_deleted: false,
-        deleted_at: null,
-        deleted_by: null,
-        deleted_by_name: null,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(doc(db, 'leads', leadId), {
+          is_deleted: false,
+          deleted_at: null,
+          deleted_by: null,
+          deleted_by_name: null,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+      }
       const actsSnap = await getDocs(query(collection(db, 'activities'), where('lead_id', '==', leadId)));
       for (const a of actsSnap.docs) {
-        await updateDoc(a.ref, { lead_is_deleted: false, updatedAt: serverTimestamp() });
+        try {
+          await updateDoc(a.ref, { lead_is_deleted: false, updatedAt: serverTimestamp() });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `activities/${a.id}`);
+        }
       }
       await syncMobileLookup({
         id: leadId,
@@ -3094,46 +3213,50 @@ export async function dispatchCrmRequest<T = unknown>(
       const scheduledTime = String(body.scheduled_time || '');
       if (!scheduledDate || !scheduledTime) throw new Error('Activity Date and Time are required.');
 
-      const scheduledAt = new Date(`${scheduledDate}T${scheduledTime}:00`).toISOString();
+      const scheduledAt = parseScheduledDateTimeIso(scheduledDate, scheduledTime);
       const desc = body.description ? String(body.description).trim() : null;
       const actId = uidGen('act');
 
-      await setDoc(doc(db, 'activities', actId), {
-        id: actId,
-        lead_id: leadId,
-        lead_code: existing.lead_code,
-        customer_name: existing.customer_name.slice(0, 150),
-        customer_mobile: existing.mobile,
-        lead_stage: existing.stage,
-        lead_is_deleted: existing.is_deleted === 1,
-        activity_type: actType,
-        scheduled_date: scheduledDate,
-        scheduled_time: scheduledTime,
-        scheduled_at: scheduledAt,
-        assigned_to: existing.assigned_to,
-        assigned_to_uid: existing.assigned_to_uid || null,
-        assigned_to_email: existing.assigned_to_email || user.email.toLowerCase(),
-        assigned_to_name: existing.assigned_to_name || user.full_name,
-        description: desc ? desc.slice(0, 1000) : null,
-        status: 'Pending',
-        completed_by: null,
-        completed_by_name: null,
-        completed_at: null,
-        completion_remarks: null,
-        cancelled_by: null,
-        cancelled_by_name: null,
-        cancelled_at: null,
-        cancel_reason: null,
-        reschedule_count: 0,
-        previous_schedule_history: [],
-        reminded_30: false,
-        reminded_15: false,
-        reminded_overdue: false,
-        created_by: userUid,
-        created_by_name: user.full_name,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await setDoc(doc(db, 'activities', actId), {
+          id: actId,
+          lead_id: leadId,
+          lead_code: existing.lead_code,
+          customer_name: existing.customer_name.slice(0, 150),
+          customer_mobile: existing.mobile,
+          lead_stage: existing.stage,
+          lead_is_deleted: existing.is_deleted === 1,
+          activity_type: actType,
+          scheduled_date: scheduledDate,
+          scheduled_time: scheduledTime,
+          scheduled_at: scheduledAt,
+          assigned_to: existing.assigned_to,
+          assigned_to_uid: existing.assigned_to_uid || null,
+          assigned_to_email: existing.assigned_to_email || user.email.toLowerCase(),
+          assigned_to_name: existing.assigned_to_name || user.full_name,
+          description: desc ? desc.slice(0, 1000) : null,
+          status: 'Pending',
+          completed_by: null,
+          completed_by_name: null,
+          completed_at: null,
+          completion_remarks: null,
+          cancelled_by: null,
+          cancelled_by_name: null,
+          cancelled_at: null,
+          cancel_reason: null,
+          reschedule_count: 0,
+          previous_schedule_history: [],
+          reminded_30: false,
+          reminded_15: false,
+          reminded_overdue: false,
+          created_by: userUid,
+          created_by_name: user.full_name,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `activities/${actId}`);
+      }
 
       await writeTimeline(
         leadId,
@@ -3170,29 +3293,37 @@ export async function dispatchCrmRequest<T = unknown>(
       const nextAction = body.next_action_remarks ? String(body.next_action_remarks).trim() : null;
 
       const commId = uidGen('comm');
-      await setDoc(doc(db, 'leads', leadId, 'communications', commId), {
-        id: commId,
-        lead_id: leadId,
-        comm_type: commType,
-        description: desc.slice(0, 2000),
-        next_action_remarks: nextAction ? nextAction.slice(0, 1000) : null,
-        employee_id: userUid,
-        employee_name: user.full_name,
-        createdAt: serverTimestamp(),
-      });
+      try {
+        await setDoc(doc(db, 'leads', leadId, 'communications', commId), {
+          id: commId,
+          lead_id: leadId,
+          comm_type: commType,
+          description: desc.slice(0, 2000),
+          next_action_remarks: nextAction ? nextAction.slice(0, 1000) : null,
+          employee_id: userUid,
+          employee_name: user.full_name,
+          createdAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.CREATE, `leads/${leadId}/communications/${commId}`);
+      }
 
       const nowIso = new Date().toISOString();
       if (commType === 'Customer Response Received' || commType === 'Call Completed' || commType === 'WhatsApp Message Sent') {
-        await updateDoc(doc(db, 'leads', leadId), {
-          is_inactive: false,
-          inactive_since: null,
-          last_qualifying_interaction_at: nowIso,
-          last_interaction_type: commType,
-          last_interaction_remarks: desc.slice(0, 1000),
-          inactivity_notified_15: false,
-          inactivity_escalated_22: false,
-          updatedAt: serverTimestamp(),
-        });
+        try {
+          await updateDoc(doc(db, 'leads', leadId), {
+            is_inactive: false,
+            inactive_since: null,
+            last_qualifying_interaction_at: nowIso,
+            last_interaction_type: commType,
+            last_interaction_remarks: desc.slice(0, 1000),
+            inactivity_notified_15: false,
+            inactivity_escalated_22: false,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `leads/${leadId}`);
+        }
       }
 
       await writeTimeline(
@@ -3258,25 +3389,33 @@ export async function dispatchCrmRequest<T = unknown>(
 
     if (action === 'complete') {
       const remarks = body.completion_remarks ? String(body.completion_remarks).trim() : null;
-      await updateDoc(doc(db, 'activities', actId), {
-        status: 'Completed',
-        completed_by: userUid,
-        completed_by_name: user.full_name,
-        completed_at: nowIso,
-        completion_remarks: remarks ? remarks.slice(0, 1000) : null,
-        updatedAt: serverTimestamp(),
-      });
-      if (['Follow-up Call', 'WhatsApp Follow-up', 'Site Visit', 'Meeting'].includes(act.activity_type)) {
-        await updateDoc(doc(db, 'leads', act.lead_id), {
-          is_inactive: false,
-          inactive_since: null,
-          last_qualifying_interaction_at: nowIso,
-          last_interaction_type: `${act.activity_type} Completed`,
-          last_interaction_remarks: (remarks || act.description || '').slice(0, 1000) || null,
-          inactivity_notified_15: false,
-          inactivity_escalated_22: false,
+      try {
+        await updateDoc(doc(db, 'activities', actId), {
+          status: 'Completed',
+          completed_by: userUid,
+          completed_by_name: user.full_name,
+          completed_at: nowIso,
+          completion_remarks: remarks ? remarks.slice(0, 1000) : null,
           updatedAt: serverTimestamp(),
         });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `activities/${actId}`);
+      }
+      if (['Follow-up Call', 'WhatsApp Follow-up', 'Site Visit', 'Meeting'].includes(act.activity_type)) {
+        try {
+          await updateDoc(doc(db, 'leads', act.lead_id), {
+            is_inactive: false,
+            inactive_since: null,
+            last_qualifying_interaction_at: nowIso,
+            last_interaction_type: `${act.activity_type} Completed`,
+            last_interaction_remarks: (remarks || act.description || '').slice(0, 1000) || null,
+            inactivity_notified_15: false,
+            inactivity_escalated_22: false,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `leads/${act.lead_id}`);
+        }
       }
       await writeTimeline(
         act.lead_id,
@@ -3304,14 +3443,18 @@ export async function dispatchCrmRequest<T = unknown>(
 
     if (action === 'cancel') {
       const reason = body.cancel_reason ? String(body.cancel_reason).trim() : null;
-      await updateDoc(doc(db, 'activities', actId), {
-        status: 'Cancelled',
-        cancelled_by: userUid,
-        cancelled_by_name: user.full_name,
-        cancelled_at: nowIso,
-        cancel_reason: reason ? reason.slice(0, 1000) : null,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(doc(db, 'activities', actId), {
+          status: 'Cancelled',
+          cancelled_by: userUid,
+          cancelled_by_name: user.full_name,
+          cancelled_at: nowIso,
+          cancel_reason: reason ? reason.slice(0, 1000) : null,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `activities/${actId}`);
+      }
       await writeTimeline(
         act.lead_id,
         'Activity Cancelled',
@@ -3338,6 +3481,7 @@ export async function dispatchCrmRequest<T = unknown>(
       const scheduledDate = String(body.scheduled_date || '');
       const scheduledTime = String(body.scheduled_time || '');
       if (!scheduledDate || !scheduledTime) throw new Error('New date and time are required for rescheduling.');
+      const nextAt = parseScheduledDateTimeIso(scheduledDate, scheduledTime);
       const prevHist = Array.isArray(raw.previous_schedule_history) ? [...(raw.previous_schedule_history as Array<unknown>)] : [];
       prevHist.push({
         scheduled_date: act.scheduled_date,
@@ -3345,19 +3489,22 @@ export async function dispatchCrmRequest<T = unknown>(
         rescheduled_at: nowIso,
         rescheduled_by: user.full_name,
       });
-      const nextAt = new Date(`${scheduledDate}T${scheduledTime}:00`).toISOString();
-      await updateDoc(doc(db, 'activities', actId), {
-        scheduled_date: scheduledDate,
-        scheduled_time: scheduledTime,
-        scheduled_at: nextAt,
-        description: body.description ? String(body.description).trim().slice(0, 1000) : act.description,
-        reschedule_count: act.reschedule_count + 1,
-        previous_schedule_history: prevHist.slice(-50),
-        reminded_30: false,
-        reminded_15: false,
-        reminded_overdue: false,
-        updatedAt: serverTimestamp(),
-      });
+      try {
+        await updateDoc(doc(db, 'activities', actId), {
+          scheduled_date: scheduledDate,
+          scheduled_time: scheduledTime,
+          scheduled_at: nextAt,
+          description: body.description ? String(body.description).trim().slice(0, 1000) : act.description,
+          reschedule_count: act.reschedule_count + 1,
+          previous_schedule_history: prevHist.slice(-50),
+          reminded_30: false,
+          reminded_15: false,
+          reminded_overdue: false,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `activities/${actId}`);
+      }
       await writeTimeline(
         act.lead_id,
         'Activity Rescheduled',
@@ -4064,15 +4211,20 @@ export async function dispatchCrmDownload(
     );
     const blob = await buildSpreadsheetBlob(payload.title, payload.columns, payload.rows, fmt);
     const logId = uidGen('exp');
-    await setDoc(doc(db, 'exportLogs', logId), {
-      id: logId,
-      employee_id: currentUser.uid || currentUser.id,
-      employee_name: currentUser.full_name,
-      format: fmt,
-      export_mode: `report:${reportType}`,
-      record_count: payload.rows.length,
-      createdAt: serverTimestamp(),
-    });
+    const exporterUid = auth.currentUser?.uid || currentUser.uid || currentUser.id;
+    try {
+      await setDoc(doc(db, 'exportLogs', logId), {
+        id: logId,
+        employee_id: exporterUid,
+        employee_name: currentUser.full_name,
+        format: fmt,
+        export_mode: `report:${reportType}`,
+        record_count: payload.rows.length,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `exportLogs/${logId}`);
+    }
     triggerBlobDownload(blob, filename);
     return;
   }
@@ -4118,15 +4270,20 @@ export async function dispatchCrmDownload(
 
     const blob = await buildSpreadsheetBlob('SSM CRM Leads', headers, dataRows, fmt);
     const logId = uidGen('exp');
-    await setDoc(doc(db, 'exportLogs', logId), {
-      id: logId,
-      employee_id: currentUser.uid || currentUser.id,
-      employee_name: currentUser.full_name,
-      format: fmt,
-      export_mode: mode,
-      record_count: dataRows.length,
-      createdAt: serverTimestamp(),
-    });
+    const exporterUid = auth.currentUser?.uid || currentUser.uid || currentUser.id;
+    try {
+      await setDoc(doc(db, 'exportLogs', logId), {
+        id: logId,
+        employee_id: exporterUid,
+        employee_name: currentUser.full_name,
+        format: fmt,
+        export_mode: mode,
+        record_count: dataRows.length,
+        createdAt: serverTimestamp(),
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, `exportLogs/${logId}`);
+    }
     triggerBlobDownload(blob, filename);
     return;
   }

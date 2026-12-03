@@ -320,6 +320,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [employeeId, setEmployeeId] = useState<string>('all');
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   // Drilldown modal state
   const [drilldown, setDrilldown] = useState<{
@@ -353,10 +354,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const loadDashboard = useCallback(async () => {
     setLoading(true);
+    setError(null);
     try {
       const qs = buildFilterQs();
       const res = await apiFetch<DashboardData>(`/api/dashboard?${qs.toString()}`);
       setData(res);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to load dashboard.');
     } finally {
       setLoading(false);
     }
@@ -368,12 +372,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   const loadReport = useCallback(async () => {
     setReportLoading(true);
+    setError(null);
     try {
       const qs = buildFilterQs();
       const res = await apiFetch<{ title: string; columns: string[]; rows: Array<Array<string | number | null>> }>(
         `/api/reports/${selectedReport}?${qs.toString()}`
       );
       setReportPayload(res);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to load report.');
     } finally {
       setReportLoading(false);
     }
@@ -383,11 +390,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     void loadReport();
   }, [loadReport]);
 
-  const handleExportReport = (reportKey: string, format: 'xlsx' | 'csv') => {
-    const qs = buildFilterQs();
-    qs.set('type', reportKey);
-    qs.set('format', format);
-    apiDownload(`/api/export/report?${qs.toString()}`, `ssm_${reportKey}.${format}`);
+  const handleExportReport = async (reportKey: string, format: 'xlsx' | 'csv') => {
+    setError(null);
+    try {
+      const qs = buildFilterQs();
+      qs.set('type', reportKey);
+      qs.set('format', format);
+      await apiDownload(`/api/export/report?${qs.toString()}`, `ssm_${reportKey}.${format}`);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to export report.');
+    }
   };
 
   const openDrilldown = (title: string, leads: DashboardLeadSummary[], subtitle?: string) => {
@@ -608,6 +620,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-50 px-3.5 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="font-semibold underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* KPI Cards (Hover + Clickable) */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">

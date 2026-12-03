@@ -102,6 +102,7 @@ export default function App() {
   const [showNotifPanel, setShowNotifPanel] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const inactivityTimerRef = useRef<number | null>(null);
   const activeUserRef = useRef<UserProfile | null>(null);
@@ -253,17 +254,22 @@ export default function App() {
 
   const loadWorkspaceMeta = useCallback(async () => {
     if (!activeUserRef.current) return;
-    const [mRes, uRes, nRes, meRes] = await Promise.all([
-      apiFetch<{ masters: MasterItem[] }>('/api/masters'),
-      apiFetch<{ users: UserProfile[] }>('/api/users'),
-      apiFetch<{ notifications: NotificationItem[]; unreadCount: number }>('/api/notifications'),
-      apiFetch<{ user: UserProfile; settings: CompanySettings }>('/api/auth/me'),
-    ]);
-    setMasters(mRes.masters);
-    setUsers(uRes.users);
-    setNotifications(nRes.notifications);
-    setUnreadCount(nRes.unreadCount);
-    setSettings(meRes.settings);
+    try {
+      const [mRes, uRes, nRes, meRes] = await Promise.all([
+        apiFetch<{ masters: MasterItem[] }>('/api/masters'),
+        apiFetch<{ users: UserProfile[] }>('/api/users'),
+        apiFetch<{ notifications: NotificationItem[]; unreadCount: number }>('/api/notifications'),
+        apiFetch<{ user: UserProfile; settings: CompanySettings }>('/api/auth/me'),
+      ]);
+      setMasters(mRes.masters);
+      setUsers(uRes.users);
+      setNotifications(nRes.notifications);
+      setUnreadCount(nRes.unreadCount);
+      setSettings(meRes.settings);
+      setWorkspaceError(null);
+    } catch (err) {
+      setWorkspaceError((err as Error).message || 'Unable to sync workspace data.');
+    }
   }, []);
 
   useEffect(() => {
@@ -339,20 +345,28 @@ export default function App() {
   };
 
   const markNotifRead = async (n: NotificationItem) => {
-    if (n.is_read === 0) {
-      await apiFetch(`/api/notifications/${n.id}/read`, { method: 'POST' });
-      setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: 1 } : x)));
-      setUnreadCount((c) => Math.max(0, c - 1));
-    }
-    if (n.lead_id) {
-      openLead(n.lead_id);
+    try {
+      if (n.is_read === 0) {
+        await apiFetch(`/api/notifications/${n.id}/read`, { method: 'POST' });
+        setNotifications((prev) => prev.map((x) => (x.id === n.id ? { ...x, is_read: 1 } : x)));
+        setUnreadCount((c) => Math.max(0, c - 1));
+      }
+      if (n.lead_id) {
+        openLead(n.lead_id);
+      }
+    } catch (err) {
+      setWorkspaceError((err as Error).message || 'Unable to update notification.');
     }
   };
 
   const markAllRead = async () => {
-    await apiFetch('/api/notifications/read-all', { method: 'POST' });
-    setNotifications((prev) => prev.map((x) => ({ ...x, is_read: 1 })));
-    setUnreadCount(0);
+    try {
+      await apiFetch('/api/notifications/read-all', { method: 'POST' });
+      setNotifications((prev) => prev.map((x) => ({ ...x, is_read: 1 })));
+      setUnreadCount(0);
+    } catch (err) {
+      setWorkspaceError((err as Error).message || 'Unable to mark notifications as read.');
+    }
   };
 
   if (bootLoading) {
@@ -669,6 +683,18 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+          {workspaceError && (
+            <div className="mb-4 rounded-lg border border-red-500/30 bg-red-50 px-3.5 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300 flex items-center justify-between gap-3">
+              <span>{workspaceError}</span>
+              <button
+                type="button"
+                onClick={() => setWorkspaceError(null)}
+                className="font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {activeNav === 'dashboard' && (
             <DashboardView
               user={user}

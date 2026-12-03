@@ -957,6 +957,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           isSuperAdmin()
+          || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_uid == request.auth.uid
           || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_email == authEmail()
         );
       allow delete: if isValidId(leadId)
@@ -964,6 +965,7 @@ service cloud.firestore {
         && (isSuperAdmin() || isActiveUser())
         && (
           isSuperAdmin()
+          || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_uid == request.auth.uid
           || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_email == authEmail()
         );
     }

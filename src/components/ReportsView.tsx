@@ -34,6 +34,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, users, initialRe
 
   const [payload, setPayload] = useState<{ title: string; columns: string[]; rows: Array<Array<string | number | null>> } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialReport) setSelectedReport(initialReport);
@@ -50,11 +51,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, users, initialRe
   useEffect(() => {
     const load = async () => {
       setLoading(true);
+      setError(null);
       try {
         const res = await apiFetch<{ title: string; columns: string[]; rows: Array<Array<string | number | null>> }>(
           `/api/reports/${selectedReport}?${buildQs().toString()}`
         );
         setPayload(res);
+      } catch (err) {
+        setError((err as Error).message || 'Unable to generate report.');
       } finally {
         setLoading(false);
       }
@@ -62,11 +66,16 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, users, initialRe
     load();
   }, [selectedReport, datePreset, customStart, customEnd, employeeId]);
 
-  const handleExport = (format: 'xlsx' | 'csv') => {
-    const qs = buildQs();
-    qs.set('type', selectedReport);
-    qs.set('format', format);
-    apiDownload(`/api/export/report?${qs.toString()}`, `ssm_${selectedReport}.${format}`);
+  const handleExport = async (format: 'xlsx' | 'csv') => {
+    setError(null);
+    try {
+      const qs = buildQs();
+      qs.set('type', selectedReport);
+      qs.set('format', format);
+      await apiDownload(`/api/export/report?${qs.toString()}`, `ssm_${selectedReport}.${format}`);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to export report.');
+    }
   };
 
   return (
@@ -174,6 +183,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, users, initialRe
           </span>
         )}
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-50 px-3.5 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="font-semibold underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Report Data Table */}
       <div className="rounded-xl border border-[#E2E8F0] bg-white overflow-hidden dark:border-[#1E3349] dark:bg-[#121E2C]">

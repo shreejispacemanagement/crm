@@ -105,6 +105,43 @@ const nextDraftId = (prefix: string) => {
   return `${prefix}_${Date.now()}_${draftRowSeq}`;
 };
 
+const parseOptionalNumberInput = (val: string): number | null => {
+  if (val.trim() === '') return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
+};
+
+const formatProjectSaveError = (err: unknown): string => {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const trimmed = raw.trim();
+  if (!trimmed) return 'Unable to save project. Please check your details and try again.';
+
+  const jsonStart = trimmed.indexOf('{');
+  if (jsonStart !== -1 && (trimmed.startsWith('{') || trimmed.startsWith('Firestore Error:'))) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as {
+        error?: string;
+        path?: string;
+        authInfo?: { userId?: string | null; emailVerified?: boolean };
+      };
+      const baseErr = parsed.error || '';
+      if (baseErr.toLowerCase().includes('missing or insufficient permissions')) {
+        if (!parsed.authInfo?.userId) {
+          return 'Your sign-in session expired before saving. Please refresh, sign in with Google, and click Save again.';
+        }
+        if (parsed.authInfo.emailVerified === false) {
+          return 'Your Google email must be verified before saving projects.';
+        }
+        return `Database permission denied while saving${parsed.path ? ` (${parsed.path})` : ''}. Your form entries are still here — please retry or ask Super Admin to verify access.`;
+      }
+      if (baseErr) return baseErr;
+    } catch {
+      // fall through to raw message
+    }
+  }
+  return trimmed;
+};
+
 const inputCls =
   'w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white';
 const labelCls = 'block text-[11px] font-semibold text-[#525252] dark:text-[#A3A3A3] mb-1';
@@ -343,6 +380,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     blobUrl: string;
   } | null>(null);
   const savedDraftProjectRef = useRef<ProjectRecord | null>(initialProject);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -590,6 +628,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     setError(null);
 
     const failAtSection = (sectionNum: number, message: string) => {
@@ -607,10 +646,47 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     if (reraRegistered && !reraNumber.trim()) {
       return failAtSection(1, 'RERA Number is mandatory when RERA Registered is Yes.');
     }
+    if (landArea !== '') {
+      const n = Number(landArea);
+      if (!Number.isFinite(n) || n <= 0) {
+        return failAtSection(1, 'Project Land Area must be greater than 0.');
+      }
+    }
+    if (loadingFactor !== '') {
+      const n = Number(loadingFactor);
+      if (!Number.isFinite(n) || n < 0 || n > 100) {
+        return failAtSection(1, 'Loading Factor must be between 0 and 100.');
+      }
+    }
+    const countFields: Array<[string, string]> = [
+      ['Total Phases', totalPhases],
+      ['Total Units', totalUnits],
+      ...(!isBungalowOrWeekend
+        ? ([
+            ['Total Towers', totalTowers],
+            ['Total Blocks', totalBlocks],
+            ['Total Floors', totalFloors],
+            ['Basement Floors', basementFloors],
+          ] as Array<[string, string]>)
+        : []),
+    ];
+    for (const [label, raw] of countFields) {
+      if (raw === '') continue;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0 || !Number.isInteger(n)) {
+        return failAtSection(1, `${label} must be a non-negative whole number.`);
+      }
+    }
 
     if (projectType === 'Residential' && propertySubtype === 'Apartments') {
       for (const row of apartmentConfigs) {
         if (!row.block.trim() && !row.bhk.trim() && !row.size) continue;
+        if (!row.block.trim() || !row.bhk.trim() || !Number.isFinite(row.size) || row.size <= 0) {
+          return failAtSection(
+            4,
+            `Each Apartment configuration row must include Block, BHK, and a Size greater than 0.`
+          );
+        }
         if (!row.unit_type) {
           return failAtSection(
             4,
@@ -632,6 +708,56 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           }
         }
       }
+      if (apartmentCategory === 'Apartments with Showrooms') {
+        for (const row of showroomConfigs) {
+          if (!row.block.trim() && !row.floor.trim() && !row.size) continue;
+          if (!row.block.trim() || !row.floor.trim() || !Number.isFinite(row.size) || row.size <= 0) {
+            return failAtSection(
+              4,
+              'Each Showroom configuration row must include Block, Floor, and a Size greater than 0.'
+            );
+          }
+        }
+      }
+    }
+
+    if (isBungalowOrWeekend) {
+      if (minPlotArea !== '' && (!Number.isFinite(Number(minPlotArea)) || Number(minPlotArea) < 0)) {
+        return failAtSection(4, 'Minimum Plot Area cannot be negative.');
+      }
+      if (maxPlotArea !== '' && (!Number.isFinite(Number(maxPlotArea)) || Number(maxPlotArea) < 0)) {
+        return failAtSection(4, 'Maximum Plot Area cannot be negative.');
+      }
+      if (minPlotArea !== '' && maxPlotArea !== '' && Number(minPlotArea) > Number(maxPlotArea)) {
+        return failAtSection(4, 'Minimum Plot Area cannot exceed Maximum Plot Area.');
+      }
+      if (constructionCompulsory) {
+        if (minConstructionArea !== '' && (!Number.isFinite(Number(minConstructionArea)) || Number(minConstructionArea) < 0)) {
+          return failAtSection(4, 'Minimum Construction Area cannot be negative.');
+        }
+        if (maxConstructionArea !== '' && (!Number.isFinite(Number(maxConstructionArea)) || Number(maxConstructionArea) < 0)) {
+          return failAtSection(4, 'Maximum Construction Area cannot be negative.');
+        }
+        if (
+          minConstructionArea !== '' &&
+          maxConstructionArea !== '' &&
+          Number(minConstructionArea) > Number(maxConstructionArea)
+        ) {
+          return failAtSection(4, 'Minimum Construction Area cannot exceed Maximum Construction Area.');
+        }
+      }
+    }
+
+    if (projectType === 'Commercial') {
+      if (commercialMinSize !== '' && (!Number.isFinite(Number(commercialMinSize)) || Number(commercialMinSize) < 0)) {
+        return failAtSection(4, 'Commercial Minimum Size cannot be negative.');
+      }
+      if (commercialMaxSize !== '' && (!Number.isFinite(Number(commercialMaxSize)) || Number(commercialMaxSize) < 0)) {
+        return failAtSection(4, 'Commercial Maximum Size cannot be negative.');
+      }
+      if (commercialMinSize !== '' && commercialMaxSize !== '' && Number(commercialMinSize) > Number(commercialMaxSize)) {
+        return failAtSection(4, 'Commercial Minimum Size cannot exceed Maximum Size.');
+      }
     }
 
     for (const c of developerContacts) {
@@ -650,12 +776,62 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       }
     }
 
+    if (projectType === 'Residential') {
+      for (const rp of residentialPricing) {
+        if (rp.pricing_method === 'rate_based') {
+          if (
+            (rp.regular_rate !== null && rp.regular_rate < 0) ||
+            (rp.dp_rate !== null && rp.dp_rate < 0) ||
+            (rp.semi_dp_rate !== null && rp.semi_dp_rate < 0)
+          ) {
+            return failAtSection(5, 'Residential pricing rates cannot be negative.');
+          }
+        } else {
+          if (rp.total_price === null && !rp.bhk.trim()) continue;
+          if (
+            !rp.bhk.trim() ||
+            rp.configured_size === null ||
+            !Number.isFinite(rp.configured_size) ||
+            rp.configured_size <= 0 ||
+            rp.total_price === null ||
+            !Number.isFinite(rp.total_price) ||
+            rp.total_price <= 0
+          ) {
+            return failAtSection(
+              5,
+              'Unit-wise Residential Pricing rows require BHK, exact Configured Size (> 0), and Total Price (> 0).'
+            );
+          }
+        }
+      }
+    }
+
+    if (projectType === 'Commercial') {
+      for (const cp of commercialPricing) {
+        if (!cp.floor.trim() && cp.min_size === null && cp.max_size === null && cp.rate === null) continue;
+        if (!cp.floor.trim()) {
+          return failAtSection(5, 'Floor is required in Commercial Floor Pricing rows.');
+        }
+        if (
+          (cp.min_size !== null && cp.min_size < 0) ||
+          (cp.max_size !== null && cp.max_size < 0) ||
+          (cp.rate !== null && cp.rate < 0)
+        ) {
+          return failAtSection(5, `Size and Rate cannot be negative on ${cp.floor}.`);
+        }
+        if (cp.min_size !== null && cp.max_size !== null && cp.min_size > cp.max_size) {
+          return failAtSection(5, `Min Size cannot exceed Max Size on ${cp.floor}.`);
+        }
+      }
+    }
+
     for (const oc of otherCharges) {
       if (oc.rate !== null && oc.rate < 0) {
         return failAtSection(5, `Rate cannot be negative for Other Charge "${oc.charge_type}".`);
       }
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
@@ -796,6 +972,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             onProgress: (pct) => setBrochureProgress(pct),
           });
           savedProject = { ...savedProject, brochure_doc: meta };
+          savedDraftProjectRef.current = savedProject;
           setBrochureDraft({ existing: meta, pendingFile: null, removeExisting: false });
           setBrochureProgress(null);
         } else if (brochureDraft.removeExisting && brochureDraft.existing) {
@@ -806,6 +983,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             user: currentUser,
           });
           savedProject = { ...savedProject, brochure_doc: null };
+          savedDraftProjectRef.current = savedProject;
           setBrochureDraft({ existing: null, pendingFile: null, removeExisting: false });
         }
 
@@ -820,6 +998,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             onProgress: (pct) => setFactSheetProgress(pct),
           });
           savedProject = { ...savedProject, fact_sheet_doc: meta };
+          savedDraftProjectRef.current = savedProject;
           setFactSheetDraft({ existing: meta, pendingFile: null, removeExisting: false });
           setFactSheetProgress(null);
         } else if (factSheetDraft.removeExisting && factSheetDraft.existing) {
@@ -830,14 +1009,41 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
             user: currentUser,
           });
           savedProject = { ...savedProject, fact_sheet_doc: null };
+          savedDraftProjectRef.current = savedProject;
           setFactSheetDraft({ existing: null, pendingFile: null, removeExisting: false });
         }
       }
 
       onSaved(savedProject);
     } catch (err) {
-      setError((err as Error).message || 'Unable to save project.');
+      const errWithPartial = err as {
+        savedProject?: ProjectRecord;
+        savedImages?: InventoryImageRecord[];
+      };
+      if (errWithPartial.savedProject) {
+        savedDraftProjectRef.current = errWithPartial.savedProject;
+        const savedImgs = errWithPartial.savedImages || [];
+        setImages((prev) => [
+          ...savedImgs.map(
+            (img, idx): LocalImageDraft => ({
+              id: img.id,
+              isExisting: true,
+              data_url: img.data_url,
+              image_category: (img.image_category || '') as ProjectImageCategory | '',
+              caption: img.caption || '',
+              original_category: (img.image_category || '') as ProjectImageCategory | '',
+              original_caption: img.caption || '',
+              original_sort_order: idx,
+            })
+          ),
+          ...prev.slice(savedImgs.length),
+        ]);
+        setRemovedImageIds([]);
+      }
+      setError(formatProjectSaveError(err));
+      formScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
     } finally {
+      savingRef.current = false;
       setSaving(false);
       setBrochureProgress(null);
       setFactSheetProgress(null);
@@ -945,6 +1151,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           ref={formScrollRef}
           onScroll={handleFormScroll}
           onSubmit={handleSubmit}
+          noValidate
           className="flex-1 overflow-y-auto p-5 space-y-6"
         >
           {error && (
@@ -1692,7 +1899,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                                 i === idx
                                                   ? {
                                                       ...r,
-                                                      terrace_area: e.target.value ? Number(e.target.value) : null,
+                                                      terrace_area: parseOptionalNumberInput(e.target.value),
                                                       terrace_uom: r.terrace_uom || r.uom || 'Sq. Ft.',
                                                     }
                                                   : r
@@ -2385,7 +2592,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                 setResidentialPricing((prev) =>
                                   prev.map((r, i) =>
                                     i === idx
-                                      ? { ...r, regular_rate: e.target.value ? Number(e.target.value) : null }
+                                      ? { ...r, regular_rate: parseOptionalNumberInput(e.target.value) }
                                       : r
                                   )
                                 )
@@ -2404,9 +2611,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               onChange={(e) =>
                                 setResidentialPricing((prev) =>
                                   prev.map((r, i) =>
-                                    i === idx
-                                      ? { ...r, dp_rate: e.target.value ? Number(e.target.value) : null }
-                                      : r
+                                    i === idx ? { ...r, dp_rate: parseOptionalNumberInput(e.target.value) } : r
                                   )
                                 )
                               }
@@ -2425,7 +2630,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                 setResidentialPricing((prev) =>
                                   prev.map((r, i) =>
                                     i === idx
-                                      ? { ...r, semi_dp_rate: e.target.value ? Number(e.target.value) : null }
+                                      ? { ...r, semi_dp_rate: parseOptionalNumberInput(e.target.value) }
                                       : r
                                   )
                                 )
@@ -2498,6 +2703,10 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                 }
                                 className={inputCls}
                               >
+                                <option value="">Select BHK...</option>
+                                {row.bhk && !bhkOptions.some((b) => b.name === row.bhk) && (
+                                  <option value={row.bhk}>{row.bhk}</option>
+                                )}
                                 {bhkOptions.map((b) => (
                                   <option key={b.id} value={b.name}>
                                     {b.name}
@@ -2520,7 +2729,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                         i === idx
                                           ? {
                                               ...r,
-                                              configured_size: e.target.value ? Number(e.target.value) : null,
+                                              configured_size: parseOptionalNumberInput(e.target.value),
                                             }
                                           : r
                                       )
@@ -2608,7 +2817,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                 setResidentialPricing((prev) =>
                                   prev.map((r, i) =>
                                     i === idx
-                                      ? { ...r, total_price: e.target.value ? Number(e.target.value) : null }
+                                      ? { ...r, total_price: parseOptionalNumberInput(e.target.value) }
                                       : r
                                   )
                                 )
@@ -2677,7 +2886,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             onChange={(e) =>
                               setCommercialPricing((prev) =>
                                 prev.map((r, i) =>
-                                  i === idx ? { ...r, min_size: e.target.value ? Number(e.target.value) : null } : r
+                                  i === idx ? { ...r, min_size: parseOptionalNumberInput(e.target.value) } : r
                                 )
                               )
                             }
@@ -2693,7 +2902,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             onChange={(e) =>
                               setCommercialPricing((prev) =>
                                 prev.map((r, i) =>
-                                  i === idx ? { ...r, max_size: e.target.value ? Number(e.target.value) : null } : r
+                                  i === idx ? { ...r, max_size: parseOptionalNumberInput(e.target.value) } : r
                                 )
                               )
                             }
@@ -2749,7 +2958,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             onChange={(e) =>
                               setCommercialPricing((prev) =>
                                 prev.map((r, i) =>
-                                  i === idx ? { ...r, rate: e.target.value ? Number(e.target.value) : null } : r
+                                  i === idx ? { ...r, rate: parseOptionalNumberInput(e.target.value) } : r
                                 )
                               )
                             }
@@ -2877,7 +3086,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                 setOtherCharges((prev) =>
                                   prev.map((r, i) =>
                                     i === idx
-                                      ? { ...r, rate: e.target.value !== '' ? Number(e.target.value) : null }
+                                      ? { ...r, rate: parseOptionalNumberInput(e.target.value) }
                                       : r
                                   )
                                 )
@@ -3322,7 +3531,11 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
               disabled={saving || uploadingImages}
               className="rounded-lg bg-[#16273A] px-5 py-2 text-xs font-semibold text-white hover:bg-[#20364F] disabled:opacity-60 whitespace-nowrap dark:bg-[#C99B56] dark:text-[#16273A]"
             >
-              {saving ? 'Saving Project...' : isEdit ? 'Save Project Changes' : 'Save Project Master'}
+              {saving
+                ? 'Saving Project...'
+                : isEdit || savedDraftProjectRef.current
+                ? 'Save Project Changes'
+                : 'Save Project Master'}
             </button>
           </div>
         </div>

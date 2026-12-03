@@ -36,6 +36,30 @@ export const BookingModal: React.FC<BookingModalProps> = ({ lead, targetStageNam
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!bookingDate) {
+      setError('Booking Date is required.');
+      return;
+    }
+    if (!projectName.trim()) {
+      setError('Property / Project Name is required.');
+      return;
+    }
+    const txNum = Number(txAmount);
+    if (!Number.isFinite(txNum) || txNum <= 0) {
+      setError('Transaction Amount must be greater than 0.');
+      return;
+    }
+    const pctNum = Number(brokPct);
+    if (!Number.isFinite(pctNum) || pctNum < 0) {
+      setError('Brokerage % must be 0 or greater.');
+      return;
+    }
+    const amtNum = Number(brokAmount);
+    if (!Number.isFinite(amtNum) || amtNum < 0) {
+      setError('Brokerage Amount must be 0 or greater.');
+      return;
+    }
+
     setSaving(true);
     try {
       await apiFetch(`/api/leads/${lead.id}/stage`, {
@@ -43,10 +67,10 @@ export const BookingModal: React.FC<BookingModalProps> = ({ lead, targetStageNam
         body: JSON.stringify({
           stage: targetStageName,
           booking_date: bookingDate,
-          booking_project_name: projectName,
-          final_transaction_amount: Number(txAmount),
-          brokerage_amount: Number(brokAmount),
-          brokerage_percentage: Number(brokPct),
+          booking_project_name: projectName.trim(),
+          final_transaction_amount: txNum,
+          brokerage_amount: amtNum,
+          brokerage_percentage: pctNum,
           payment_status: paymentStatus,
           booking_remarks: remarks,
         }),

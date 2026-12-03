@@ -19,9 +19,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ user, users, onOpenL
   const [statusFilter, setStatusFilter] = useState('all');
   const [activities, setActivities] = useState<ActivityRecord[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
+    setError(null);
     try {
       const qs = new URLSearchParams();
       if (user.role === 'super_admin' && employeeFilter !== 'all') qs.set('employeeId', employeeFilter);
@@ -29,6 +31,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ user, users, onOpenL
       if (statusFilter !== 'all') qs.set('status', statusFilter);
       const res = await apiFetch<{ activities: ActivityRecord[] }>(`/api/activities?${qs.toString()}`);
       setActivities(res.activities);
+    } catch (err) {
+      setError((err as Error).message || 'Unable to load activities.');
     } finally {
       setLoading(false);
     }
@@ -38,14 +42,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ user, users, onOpenL
     load();
   }, [employeeFilter, typeFilter, statusFilter]);
 
+  const parseSafeDate = (val: string) => {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(val)) {
+      const parsed = new Date(`${val}T00:00:00`);
+      if (!Number.isNaN(parsed.getTime())) return parsed;
+    }
+    return new Date();
+  };
+
   const shiftDate = (days: number) => {
-    const d = new Date(`${cursorDate}T00:00:00`);
+    const d = parseSafeDate(cursorDate);
     d.setDate(d.getDate() + days);
     setCursorDate(d.toISOString().slice(0, 10));
   };
 
   const weekDates = useMemo(() => {
-    const base = new Date(`${cursorDate}T00:00:00`);
+    const base = parseSafeDate(cursorDate);
     const day = base.getDay();
     const diffToMon = day === 0 ? -6 : 1 - day;
     const mon = new Date(base);
@@ -58,7 +70,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ user, users, onOpenL
   }, [cursorDate]);
 
   const monthGrid = useMemo(() => {
-    const base = new Date(`${cursorDate}T00:00:00`);
+    const base = parseSafeDate(cursorDate);
     const year = base.getFullYear();
     const month = base.getMonth();
     const first = new Date(year, month, 1);
@@ -115,7 +127,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ user, users, onOpenL
           <input
             type="date"
             value={cursorDate}
-            onChange={(e) => setCursorDate(e.target.value)}
+            onChange={(e) => setCursorDate(e.target.value || new Date().toISOString().slice(0, 10))}
             className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-mono-tabular dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
           />
           <button
@@ -175,6 +187,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ user, users, onOpenL
           </select>
         </div>
       </div>
+
+      {error && (
+        <div className="rounded-lg border border-red-500/30 bg-red-50 px-3.5 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="font-semibold underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Views */}
       {loading ? (

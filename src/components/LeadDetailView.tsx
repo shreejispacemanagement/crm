@@ -232,10 +232,85 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
         return;
       }
     }
+    if (section === 'requirement') {
+      const checkNonNeg = (label: string, val: unknown) => {
+        if (val === '' || val === null || val === undefined) return null;
+        const n = Number(val);
+        if (!Number.isFinite(n) || n < 0) return `${label} must be 0 or greater.`;
+        return null;
+      };
+      const fields: Array<[string, unknown]> = [
+        ['Budget From', editDraft.budget_from],
+        ['Budget To', editDraft.budget_to],
+        ['Min Area', editDraft.min_area],
+        ['Max Area', editDraft.max_area],
+        ['Min Plot Area', editDraft.min_plot_area],
+        ['Max Plot Area', editDraft.max_plot_area],
+        ['Min Construction Area', editDraft.min_construction_area],
+        ['Max Construction Area', editDraft.max_construction_area],
+        ['Required Workstations', editDraft.required_workstations],
+        ['Required Cabins', editDraft.required_cabins],
+      ];
+      for (const [label, val] of fields) {
+        const errMsg = checkNonNeg(label, val);
+        if (errMsg) {
+          setError(errMsg);
+          return;
+        }
+      }
+      const checkRange = (label: string, minVal: unknown, maxVal: unknown) => {
+        if (
+          minVal !== '' &&
+          minVal !== null &&
+          minVal !== undefined &&
+          maxVal !== '' &&
+          maxVal !== null &&
+          maxVal !== undefined &&
+          Number(minVal) > Number(maxVal)
+        ) {
+          return `${label}: Minimum value cannot exceed Maximum value.`;
+        }
+        return null;
+      };
+      const rangeErr =
+        checkRange('Budget', editDraft.budget_from, editDraft.budget_to) ||
+        checkRange('Area', editDraft.min_area, editDraft.max_area) ||
+        checkRange('Plot Area', editDraft.min_plot_area, editDraft.max_plot_area) ||
+        checkRange('Construction Area', editDraft.min_construction_area, editDraft.max_construction_area);
+      if (rangeErr) {
+        setError(rangeErr);
+        return;
+      }
+    }
+    if (section === 'booking') {
+      if (!String(editDraft.booking_project_name || '').trim()) {
+        setError('Booked Project / Property Name is required.');
+        return;
+      }
+      const txAmt = Number(editDraft.final_transaction_amount);
+      if (!Number.isFinite(txAmt) || txAmt <= 0) {
+        setError('Final Transaction Amount must be greater than 0.');
+        return;
+      }
+      const brkAmt = Number(editDraft.brokerage_amount);
+      if (!Number.isFinite(brkAmt) || brkAmt < 0) {
+        setError('Brokerage Amount must be 0 or greater.');
+        return;
+      }
+    }
+    const payload =
+      section === 'booking'
+        ? {
+            ...editDraft,
+            booking_project_name: String(editDraft.booking_project_name || '').trim(),
+            final_transaction_amount: Number(editDraft.final_transaction_amount),
+            brokerage_amount: Number(editDraft.brokerage_amount),
+          }
+        : editDraft;
     try {
       await apiFetch(`/api/leads/${lead.id}`, {
         method: 'PATCH',
-        body: JSON.stringify(editDraft),
+        body: JSON.stringify(payload),
       });
       if (section === 'customer') setEditingCustomer(false);
       if (section === 'requirement') setEditingRequirement(false);
@@ -1265,9 +1340,9 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
                       setEditDraft({
                         booking_date: lead.booking_date || '',
                         booking_project_name: lead.booking_project_name || '',
-                        final_transaction_amount: lead.final_transaction_amount || 0,
-                        brokerage_amount: lead.brokerage_amount || 0,
-                        brokerage_percentage: lead.brokerage_percentage || 0,
+                        final_transaction_amount: lead.final_transaction_amount ?? '',
+                        brokerage_amount: lead.brokerage_amount ?? '',
+                        brokerage_percentage: lead.brokerage_percentage ?? '',
                         payment_status: lead.payment_status || 'Pending',
                         booking_remarks: lead.booking_remarks || '',
                       });
@@ -1286,19 +1361,24 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
                     type="text"
                     value={String(editDraft.booking_project_name || '')}
                     onChange={(e) => setEditDraft({ ...editDraft, booking_project_name: e.target.value })}
+                    placeholder="Project / Property Name"
                     className="w-full rounded border border-[#E2E8F0] px-2.5 py-1.5 dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       type="number"
+                      min={1}
                       value={String(editDraft.final_transaction_amount ?? '')}
-                      onChange={(e) => setEditDraft({ ...editDraft, final_transaction_amount: Number(e.target.value) })}
+                      onChange={(e) => setEditDraft({ ...editDraft, final_transaction_amount: e.target.value })}
+                      placeholder="Final Amount (INR)"
                       className="rounded border border-[#E2E8F0] px-2.5 py-1.5 font-mono-tabular dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
                     />
                     <input
                       type="number"
+                      min={0}
                       value={String(editDraft.brokerage_amount ?? '')}
-                      onChange={(e) => setEditDraft({ ...editDraft, brokerage_amount: Number(e.target.value) })}
+                      onChange={(e) => setEditDraft({ ...editDraft, brokerage_amount: e.target.value })}
+                      placeholder="Brokerage Amount (INR)"
                       className="rounded border border-[#E2E8F0] px-2.5 py-1.5 font-mono-tabular dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
                     />
                   </div>

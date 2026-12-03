@@ -267,7 +267,9 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
         if (!active) return;
         setProjects(res.projects);
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (active) setError((err as Error).message || 'Unable to load projects list.');
+      })
       .finally(() => {
         if (active) setProjectsLoading(false);
       });
@@ -475,6 +477,45 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
           label: `Alternate Mobile (${c.contact_name || 'Contact'})`,
         });
         if (altErr) return setError(altErr);
+      }
+    }
+
+    const numericChecks: Array<[string, string, boolean]> = [
+      ['Carpet Area', carpetArea, false],
+      ['Built-up Area', builtUpArea, false],
+      ['Super Built-up Area', superBuiltUpArea, false],
+      ...(showPlotFields
+        ? ([
+            ['Plot Area', plotArea, false],
+            ['Construction Area', constructionArea, false],
+          ] as Array<[string, string, boolean]>)
+        : []),
+      ...(showParking && parkingAvailable === 'Yes'
+        ? ([
+            ['Covered Parking Count', coveredParkingCount, true],
+            ['Open Parking Count', openParkingCount, true],
+          ] as Array<[string, string, boolean]>)
+        : []),
+      ...(showCommercialLayout
+        ? ([
+            ['Director Cabins', directorCabins, true],
+            ['Small Cabins', smallCabins, true],
+            ['Workstations', workstations, true],
+            ['Conference Rooms', conferenceRooms, true],
+            ['Washrooms', washrooms, true],
+            ['Pantries', pantries, true],
+            ['Reception Areas', receptionAreas, true],
+          ] as Array<[string, string, boolean]>)
+        : []),
+    ];
+    for (const [label, raw, integerOnly] of numericChecks) {
+      if (raw === '' || raw === null || raw === undefined) continue;
+      const num = Number(raw);
+      if (!Number.isFinite(num) || num < 0) {
+        return setError(`${label} must be 0 or greater.`);
+      }
+      if (integerOnly && !Number.isInteger(num)) {
+        return setError(`${label} must be a whole number.`);
       }
     }
 

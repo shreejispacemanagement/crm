@@ -257,32 +257,47 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
   };
 
   const savePersonalColumns = async () => {
-    const res = await apiFetch<{ user: UserProfile }>('/api/profile', {
-      method: 'PATCH',
-      body: JSON.stringify({ table_columns_preference: columns }),
-    });
-    onUserUpdated(res.user);
-    setShowColumnPanel(false);
+    setActionError(null);
+    try {
+      const res = await apiFetch<{ user: UserProfile }>('/api/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ table_columns_preference: columns }),
+      });
+      onUserUpdated(res.user);
+      setShowColumnPanel(false);
+    } catch (err) {
+      setActionError((err as Error).message || 'Unable to save column preference.');
+    }
   };
 
   const restoreDefaultColumns = async () => {
+    setActionError(null);
     const def = settings.default_table_columns.length > 0 ? settings.default_table_columns : DEFAULT_TABLE_COLUMNS;
     setColumns(def);
-    const res = await apiFetch<{ user: UserProfile }>('/api/profile', {
-      method: 'PATCH',
-      body: JSON.stringify({ table_columns_preference: null }),
-    });
-    onUserUpdated(res.user);
-    setShowColumnPanel(false);
+    try {
+      const res = await apiFetch<{ user: UserProfile }>('/api/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({ table_columns_preference: null }),
+      });
+      onUserUpdated(res.user);
+      setShowColumnPanel(false);
+    } catch (err) {
+      setActionError((err as Error).message || 'Unable to restore default columns.');
+    }
   };
 
   const saveCompanyDefaultColumns = async () => {
-    const updated = await apiFetch<CompanySettings>('/api/settings', {
-      method: 'PATCH',
-      body: JSON.stringify({ default_table_columns: columns }),
-    });
-    onSettingsUpdated(updated);
-    setShowColumnPanel(false);
+    setActionError(null);
+    try {
+      const updated = await apiFetch<CompanySettings>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({ default_table_columns: columns }),
+      });
+      onSettingsUpdated(updated);
+      setShowColumnPanel(false);
+    } catch (err) {
+      setActionError((err as Error).message || 'Unable to save company default columns.');
+    }
   };
 
   const handleDropStage = async (lead: LeadRecord, targetStage: MasterItem) => {

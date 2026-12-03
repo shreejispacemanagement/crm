@@ -28,8 +28,8 @@ export const ImportView: React.FC<{ users: UserProfile[]; onImported: () => void
     try {
       const res = await apiFetch<{ batches: ImportBatchRecord[] }>('/api/import/history');
       setHistory(res.batches);
-    } catch {
-      // ignore
+    } catch (err) {
+      setError((err as Error).message || 'Unable to load import history.');
     }
   };
 
@@ -121,10 +121,15 @@ export const ImportView: React.FC<{ users: UserProfile[]; onImported: () => void
   };
 
   const downloadErrorReport = async (errors: Array<Record<string, unknown>>) => {
-    await apiDownload('/api/import/error-report', 'SSM_Import_Errors.xlsx', {
-      method: 'POST',
-      body: JSON.stringify({ errors, format: 'xlsx' }),
-    });
+    setError(null);
+    try {
+      await apiDownload('/api/import/error-report', 'SSM_Import_Errors.xlsx', {
+        method: 'POST',
+        body: JSON.stringify({ errors, format: 'xlsx' }),
+      });
+    } catch (err) {
+      setError((err as Error).message || 'Unable to download error report.');
+    }
   };
 
   const validCount = previewRows.filter((r) => r.isValid).length;
@@ -144,7 +149,14 @@ export const ImportView: React.FC<{ users: UserProfile[]; onImported: () => void
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={() => apiDownload('/api/import/template?format=xlsx', 'SSM_Lead_Import_Template.xlsx')}
+            onClick={async () => {
+              setError(null);
+              try {
+                await apiDownload('/api/import/template?format=xlsx', 'SSM_Lead_Import_Template.xlsx');
+              } catch (err) {
+                setError((err as Error).message || 'Unable to download Excel template.');
+              }
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3 py-1.5 text-xs font-medium text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
           >
             <Download className="h-3.5 w-3.5 text-[#C99B56]" /> Download Excel Template (.xlsx)

@@ -419,46 +419,95 @@ export async function fetchActiveProperties(): Promise<PropertyRecord[]> {
   }
 }
 
+async function requireAuthenticatedUid(user?: UserProfile): Promise<string> {
+  const authMaybeReady = auth as typeof auth & { authStateReady?: () => Promise<void> };
+  if (typeof authMaybeReady.authStateReady === 'function') {
+    await authMaybeReady.authStateReady();
+  }
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.uid) {
+    throw new Error('Your Google sign-in session has expired. Please sign in again and retry.');
+  }
+  if (!currentUser.emailVerified) {
+    throw new Error('A verified Google email address is required to save records.');
+  }
+  if (user?.uid && user.uid !== currentUser.uid) {
+    throw new Error('Active session changed. Please refresh and sign in again before saving.');
+  }
+  return currentUser.uid;
+}
+
 async function allocateSequenceCode(prefix: 'PRJ' | 'PRP'): Promise<string> {
   const seqField = prefix === 'PRJ' ? 'project_seq' : 'property_seq';
   const collName = prefix === 'PRJ' ? 'projects' : 'properties';
   const codeField = prefix === 'PRJ' ? 'project_code' : 'property_code';
 
   let maxSeq = 0;
+  // Scan all docs if permitted (Super Admin sees soft-deleted docs too), otherwise fall back to active docs.
   try {
-    const q = query(collection(db, collName), where('is_deleted', '==', false));
-    const snap = await withFirestoreRetry(() => getDocs(q));
-    for (const d of snap.docs) {
+    const allSnap = await withFirestoreRetry(() => getDocs(collection(db, collName)));
+    for (const d of allSnap.docs) {
       const s1 = extractCodeSeq(d.id, prefix);
       const s2 = extractCodeSeq(String(d.data()[codeField] || ''), prefix);
       if (s1 > maxSeq) maxSeq = s1;
       if (s2 > maxSeq) maxSeq = s2;
     }
   } catch {
-    // non-fatal floor scan
+    try {
+      const q = query(collection(db, collName), where('is_deleted', '==', false));
+      const snap = await withFirestoreRetry(() => getDocs(q));
+      for (const d of snap.docs) {
+        const s1 = extractCodeSeq(d.id, prefix);
+        const s2 = extractCodeSeq(String(d.data()[codeField] || ''), prefix);
+        if (s1 > maxSeq) maxSeq = s1;
+        if (s2 > maxSeq) maxSeq = s2;
+      }
+    } catch {
+      // non-fatal floor scan
+    }
   }
 
-  try {
-    return await withFirestoreRetry(() =>
-      runTransaction(db, async (tx) => {
-        const ref = doc(db, 'settings', 'workspace');
-        const snap = await tx.get(ref);
-        if (!snap.exists()) {
-          throw new Error('Workspace settings not initialized yet.');
-        }
-        const current = Number(snap.data()[seqField] || 0);
-        const base = Math.max(current, maxSeq);
-        const nextSeq = base + 1;
-        tx.update(ref, {
-          [seqField]: nextSeq,
-          updatedAt: serverTimestamp(),
-        });
-        return `${prefix}-${String(nextSeq).padStart(6, '0')}`;
-      })
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'settings/workspace');
+  let minNextFloor = maxSeq;
+  for (let attempt = 0; attempt < 15; attempt++) {
+    let candidateSeq = 0;
+    try {
+      candidateSeq = await withFirestoreRetry(() =>
+        runTransaction(db, async (tx) => {
+          const ref = doc(db, 'settings', 'workspace');
+          const snap = await tx.get(ref);
+          if (!snap.exists()) {
+            throw new Error('Workspace settings not initialized yet. Please refresh and sign in as Super Admin.');
+          }
+          const current = Number(snap.data()[seqField] || 0);
+          const base = Math.max(Number.isFinite(current) ? current : 0, minNextFloor);
+          const nextSeq = base + 1;
+          tx.update(ref, {
+            [seqField]: nextSeq,
+            updatedAt: serverTimestamp(),
+          });
+          return nextSeq;
+        })
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'settings/workspace');
+    }
+
+    const code = `${prefix}-${String(candidateSeq).padStart(6, '0')}`;
+    const candidateId = code.replace('-', '_');
+    try {
+      const existingSnap = await withFirestoreRetry(() => getDoc(doc(db, collName, candidateId)));
+      if (!existingSnap.exists()) {
+        return code;
+      }
+      minNextFloor = candidateSeq;
+    } catch {
+      // Non-Super-Admin users cannot `get` soft-deleted docs; if get fails with permission-denied it means
+      // either the doc is soft-deleted (exists -> advance) or another check failed. Probe safely:
+      minNextFloor = candidateSeq;
+    }
   }
+
+  throw new Error(`Unable to allocate a unique ${prefix} sequence code. Please retry.`);
 }
 
 async function writeInventoryAudit(params: {
@@ -605,13 +654,23 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     const loc = body.google_map_location as Record<string, unknown>;
     const lat = Number(loc.lat);
     const lng = Number(loc.lng);
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    if (
+      Number.isFinite(lat) &&
+      Number.isFinite(lng) &&
+      lat >= -90 &&
+      lat <= 90 &&
+      lng >= -180 &&
+      lng <= 180 &&
+      !(lat === 0 && lng === 0)
+    ) {
       const safeMapsUrl = loc.maps_url ? sanitizeSafeHttpUrl(String(loc.maps_url)) : undefined;
+      const addr = loc.formatted_address ? String(loc.formatted_address).trim().slice(0, 300) : '';
+      const placeId = loc.place_id ? String(loc.place_id).trim().slice(0, 160) : '';
       googleMapLocation = {
-        lat,
-        lng,
-        ...(loc.formatted_address ? { formatted_address: String(loc.formatted_address).slice(0, 300) } : {}),
-        ...(loc.place_id ? { place_id: String(loc.place_id).slice(0, 160) } : {}),
+        lat: Number(lat.toFixed(6)),
+        lng: Number(lng.toFixed(6)),
+        ...(addr ? { formatted_address: addr } : {}),
+        ...(placeId ? { place_id: placeId } : {}),
         ...(safeMapsUrl ? { maps_url: safeMapsUrl } : {}),
       };
     }
@@ -753,6 +812,9 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     constructionCompulsory = Boolean(body.construction_compulsory);
     minPlotArea = toFiniteNumberOrNull(body.min_plot_area);
     maxPlotArea = toFiniteNumberOrNull(body.max_plot_area);
+    if ((minPlotArea !== null && minPlotArea < 0) || (maxPlotArea !== null && maxPlotArea < 0)) {
+      throw new Error('Plot Area cannot be negative.');
+    }
     plotAreaUom =
       minPlotArea !== null || maxPlotArea !== null ? asAreaUomOrNull(body.plot_area_uom) || 'Sq. Yard' : null;
     if (minPlotArea !== null && maxPlotArea !== null && minPlotArea > maxPlotArea) {
@@ -761,6 +823,9 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     if (constructionCompulsory) {
       minConstructionArea = toFiniteNumberOrNull(body.min_construction_area);
       maxConstructionArea = toFiniteNumberOrNull(body.max_construction_area);
+      if ((minConstructionArea !== null && minConstructionArea < 0) || (maxConstructionArea !== null && maxConstructionArea < 0)) {
+        throw new Error('Construction Area cannot be negative.');
+      }
       constructionSizeType =
         minConstructionArea !== null || maxConstructionArea !== null
           ? asSizeTypeOrNull(body.construction_size_type) || 'Carpet'
@@ -780,6 +845,9 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     commercialFloorTo = body.commercial_floor_to ? String(body.commercial_floor_to).trim().slice(0, 40) : null;
     commercialMinSize = toFiniteNumberOrNull(body.commercial_min_size);
     commercialMaxSize = toFiniteNumberOrNull(body.commercial_max_size);
+    if ((commercialMinSize !== null && commercialMinSize < 0) || (commercialMaxSize !== null && commercialMaxSize < 0)) {
+      throw new Error('Commercial Size cannot be negative.');
+    }
     commercialSizeType =
       commercialMinSize !== null || commercialMaxSize !== null
         ? asSizeTypeOrNull(body.commercial_size_type) || 'Carpet'
@@ -808,6 +876,9 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         const dp = toFiniteNumberOrNull(r.dp_rate);
         const semi = toFiniteNumberOrNull(r.semi_dp_rate);
         if (reg === null && dp === null && semi === null) continue;
+        if ((reg !== null && reg < 0) || (dp !== null && dp < 0) || (semi !== null && semi < 0)) {
+          throw new Error('Residential pricing rates cannot be negative.');
+        }
         residentialPricing.push({
           id: r.id ? String(r.id).slice(0, 64) : uidGen('rp'),
           config_id: r.config_id ? String(r.config_id).slice(0, 64) : null,
@@ -858,6 +929,9 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
       const rate = toFiniteNumberOrNull(r.rate);
       if (!floor && minS === null && maxS === null && rate === null) continue;
       if (!floor) throw new Error('Floor is required in Commercial Floor Pricing rows.');
+      if ((minS !== null && minS < 0) || (maxS !== null && maxS < 0) || (rate !== null && rate < 0)) {
+        throw new Error(`Size and Rate cannot be negative on ${floor}.`);
+      }
       if (minS !== null && maxS !== null && minS > maxS) {
         throw new Error(`Min Size cannot exceed Max Size on ${floor}.`);
       }
@@ -1023,16 +1097,20 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
   }
 
   // Optional Area Measurements (PRD Section 6.9)
-  const carpetArea = toFiniteNumberOrNull(body.carpet_area);
+  const checkNonNegArea = (val: number | null, label: string) => {
+    if (val !== null && val < 0) throw new Error(`${label} cannot be negative.`);
+    return val;
+  };
+  const carpetArea = checkNonNegArea(toFiniteNumberOrNull(body.carpet_area), 'Carpet Area');
   const carpetAreaUom = carpetArea !== null ? asAreaUomOrNull(body.carpet_area_uom) || 'Sq. Ft.' : null;
-  const builtUpArea = toFiniteNumberOrNull(body.built_up_area);
+  const builtUpArea = checkNonNegArea(toFiniteNumberOrNull(body.built_up_area), 'Built-up Area');
   const builtUpAreaUom = builtUpArea !== null ? asAreaUomOrNull(body.built_up_area_uom) || 'Sq. Ft.' : null;
-  const superBuiltUpArea = toFiniteNumberOrNull(body.super_built_up_area);
+  const superBuiltUpArea = checkNonNegArea(toFiniteNumberOrNull(body.super_built_up_area), 'Super Built-up Area');
   const superBuiltUpAreaUom =
     superBuiltUpArea !== null ? asAreaUomOrNull(body.super_built_up_area_uom) || 'Sq. Ft.' : null;
-  const plotArea = toFiniteNumberOrNull(body.plot_area);
+  const plotArea = checkNonNegArea(toFiniteNumberOrNull(body.plot_area), 'Plot Area');
   const plotAreaUom = plotArea !== null ? asAreaUomOrNull(body.plot_area_uom) || 'Sq. Yard' : null;
-  const constructionArea = toFiniteNumberOrNull(body.construction_area);
+  const constructionArea = checkNonNegArea(toFiniteNumberOrNull(body.construction_area), 'Construction Area');
   const constructionAreaUom =
     constructionArea !== null ? asAreaUomOrNull(body.construction_area_uom) || 'Sq. Ft.' : null;
 
@@ -1275,9 +1353,9 @@ export async function uploadProjectPdfDocument(params: {
   const { projectId, docType, file, user, previousDocId, onProgress } = params;
   const label = docType === 'brochure' ? 'Brochure' : 'Fact Sheet';
   await ensureFirestoreOnline();
+  const userUid = await requireAuthenticatedUid(user);
   await validateProjectPdfFile(file, label);
 
-  const userUid = auth.currentUser?.uid || user.uid || user.id;
   const docId = uidGen(docType === 'brochure' ? 'pdoc_br' : 'pdoc_fs');
   const totalChunks = Math.max(1, Math.ceil(file.size / PDF_CHUNK_RAW_BYTES));
   const safeFileName = file.name.trim().slice(0, 240) || `${docType}.pdf`;
@@ -1376,6 +1454,7 @@ export async function removeProjectPdfDocument(params: {
   const label = docType === 'brochure' ? 'Brochure' : 'Fact Sheet';
   const fieldKey = docType === 'brochure' ? 'brochure_doc' : 'fact_sheet_doc';
   await ensureFirestoreOnline();
+  await requireAuthenticatedUid(user);
   try {
     await withFirestoreRetry(() =>
       updateDoc(doc(db, 'projects', projectId), {
@@ -1707,7 +1786,6 @@ export async function handleInventoryRequest<T = unknown>(
   body: Record<string, unknown>,
   user: UserProfile
 ): Promise<{ handled: boolean; data?: T }> {
-  const userUid = auth.currentUser?.uid || user.uid || user.id;
   const actorName = (user.full_name || user.email || 'User').trim().slice(0, 120);
 
   // ==================== PROJECTS ====================
@@ -1758,6 +1836,7 @@ export async function handleInventoryRequest<T = unknown>(
 
   if (path === '/api/projects' && method === 'POST') {
     await ensureFirestoreOnline();
+    const actorUid = await requireAuthenticatedUid(user);
     const clean = sanitizeProjectPayload(body);
     const existingProjects = await fetchActiveProjects();
     if (
@@ -1768,22 +1847,24 @@ export async function handleInventoryRequest<T = unknown>(
       throw new Error(`A project named "${clean.project_name}" already exists in Project Master.`);
     }
 
-    const imagesInput = parseIncomingImages(body.images);
-    const coverImageUrl =
+    const imagesInput = parseIncomingImages(body.images).slice(0, 50);
+    const rawCoverUrl =
       imagesInput.length > 0 ? await createThumbnailDataUrl(imagesInput[0].data_url).catch(() => null) : null;
+    const coverImageUrl = rawCoverUrl && rawCoverUrl.length <= 150000 ? rawCoverUrl : null;
 
     const projectCode = await allocateSequenceCode('PRJ');
     const projectId = projectCode.replace('-', '_');
+    const projRef = doc(db, 'projects', projectId);
 
     try {
       await withFirestoreRetry(() =>
-        setDoc(doc(db, 'projects', projectId), {
+        setDoc(projRef, {
           id: projectId,
           project_code: projectCode,
           ...clean,
           image_count: imagesInput.length,
           cover_image_url: coverImageUrl,
-          created_by: userUid,
+          created_by: actorUid,
           created_by_name: actorName,
           is_deleted: false,
           deleted_at: null,
@@ -1796,23 +1877,62 @@ export async function handleInventoryRequest<T = unknown>(
       handleFirestoreError(error, OperationType.CREATE, `projects/${projectId}`);
     }
 
-    for (let i = 0; i < imagesInput.length; i++) {
-      const imgId = uidGen('pimg');
-      try {
-        await withFirestoreRetry(() =>
-          setDoc(doc(db, 'projects', projectId, 'images', imgId), {
+    let uploadedImagesCount = 0;
+    try {
+      const IMG_BATCH = 8;
+      for (let start = 0; start < imagesInput.length; start += IMG_BATCH) {
+        const chunk = imagesInput.slice(start, start + IMG_BATCH);
+        const batch = writeBatch(db);
+        chunk.forEach((img, offset) => {
+          const idx = start + offset;
+          const imgId = uidGen('pimg');
+          batch.set(doc(db, 'projects', projectId, 'images', imgId), {
             id: imgId,
             parent_id: projectId,
-            data_url: imagesInput[i].data_url,
-            image_category: imagesInput[i].image_category || null,
-            caption: imagesInput[i].caption,
-            sort_order: i,
-            uploaded_by: userUid,
+            data_url: img.data_url,
+            image_category: img.image_category || null,
+            caption: img.caption,
+            sort_order: idx,
+            uploaded_by: actorUid,
             createdAt: serverTimestamp(),
+          });
+        });
+        await withFirestoreRetry(() => batch.commit());
+        uploadedImagesCount += chunk.length;
+      }
+    } catch (imgError) {
+      try {
+        await withFirestoreRetry(() =>
+          updateDoc(projRef, {
+            image_count: uploadedImagesCount,
+            cover_image_url: uploadedImagesCount > 0 ? coverImageUrl : null,
+            updatedAt: serverTimestamp(),
           })
         );
-      } catch (error) {
-        handleFirestoreError(error, OperationType.CREATE, `projects/${projectId}/images/${imgId}`);
+      } catch {
+        // non-blocking metadata sync
+      }
+      const [partialSnap, partialImages] = await Promise.all([
+        withFirestoreRetry(() => getDoc(projRef)).catch(() => null),
+        fetchEntityImages('projects', projectId).catch(() => [] as InventoryImageRecord[]),
+      ]);
+      try {
+        handleFirestoreError(imgError, OperationType.CREATE, `projects/${projectId}/images`);
+      } catch (wrappedErr) {
+        if (wrappedErr instanceof Error && partialSnap && partialSnap.exists()) {
+          (
+            wrappedErr as Error & {
+              savedProject?: ProjectRecord;
+              savedImages?: InventoryImageRecord[];
+            }
+          ).savedProject = mapProjectDoc(projectId, partialSnap.data() as Record<string, unknown>);
+          (
+            wrappedErr as Error & {
+              savedImages?: InventoryImageRecord[];
+            }
+          ).savedImages = partialImages;
+        }
+        throw wrappedErr;
       }
     }
 
@@ -1826,7 +1946,7 @@ export async function handleInventoryRequest<T = unknown>(
     });
 
     const [freshSnap, createdImages] = await Promise.all([
-      withFirestoreRetry(() => getDoc(doc(db, 'projects', projectId))),
+      withFirestoreRetry(() => getDoc(projRef)),
       fetchEntityImages('projects', projectId),
     ]);
     return {
@@ -1860,6 +1980,7 @@ export async function handleInventoryRequest<T = unknown>(
 
     if (method === 'PATCH') {
       await ensureFirestoreOnline();
+      const actorUid = await requireAuthenticatedUid(user);
       const projRef = doc(db, 'projects', projectId);
       const projSnap = await withFirestoreRetry(() => getDoc(projRef));
       if (!projSnap.exists()) throw new Error('Project not found.');
@@ -1897,7 +2018,11 @@ export async function handleInventoryRequest<T = unknown>(
         : [];
 
       for (const remId of removedImageIds) {
-        await deleteDoc(doc(db, 'projects', projectId, 'images', remId)).catch(() => {});
+        try {
+          await deleteDoc(doc(db, 'projects', projectId, 'images', remId));
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `projects/${projectId}/images/${remId}`);
+        }
       }
 
       for (const upd of updatedImages) {
@@ -1909,9 +2034,13 @@ export async function handleInventoryRequest<T = unknown>(
         if (typeof upd.sort_order === 'number') {
           patchFields.sort_order = upd.sort_order;
         }
-        await withFirestoreRetry(() =>
-          updateDoc(doc(db, 'projects', projectId, 'images', upd.id), patchFields)
-        ).catch(() => {});
+        try {
+          await withFirestoreRetry(() =>
+            updateDoc(doc(db, 'projects', projectId, 'images', upd.id), patchFields)
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `projects/${projectId}/images/${upd.id}`);
+        }
       }
 
       const existingRemaining = (await fetchEntityImages('projects', projectId)).filter(
@@ -1921,18 +2050,22 @@ export async function handleInventoryRequest<T = unknown>(
 
       for (let i = 0; i < newImages.length; i++) {
         const imgId = uidGen('pimg');
-        await withFirestoreRetry(() =>
-          setDoc(doc(db, 'projects', projectId, 'images', imgId), {
-            id: imgId,
-            parent_id: projectId,
-            data_url: newImages[i].data_url,
-            image_category: newImages[i].image_category || null,
-            caption: newImages[i].caption,
-            sort_order: typeof newImages[i].sort_order === 'number' ? newImages[i].sort_order : baseSort + i,
-            uploaded_by: userUid,
-            createdAt: serverTimestamp(),
-          })
-        );
+        try {
+          await withFirestoreRetry(() =>
+            setDoc(doc(db, 'projects', projectId, 'images', imgId), {
+              id: imgId,
+              parent_id: projectId,
+              data_url: newImages[i].data_url,
+              image_category: newImages[i].image_category || null,
+              caption: newImages[i].caption,
+              sort_order: typeof newImages[i].sort_order === 'number' ? newImages[i].sort_order : baseSort + i,
+              uploaded_by: actorUid,
+              createdAt: serverTimestamp(),
+            })
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `projects/${projectId}/images/${imgId}`);
+        }
       }
 
       const allFinalImages = await fetchEntityImages('projects', projectId);
@@ -1971,7 +2104,11 @@ export async function handleInventoryRequest<T = unknown>(
               updatedAt: serverTimestamp(),
             });
           }
-          await b.commit().catch(() => {});
+          try {
+            await b.commit();
+          } catch (error) {
+            handleFirestoreError(error, OperationType.WRITE, 'properties');
+          }
         }
       }
 
@@ -1997,6 +2134,8 @@ export async function handleInventoryRequest<T = unknown>(
 
     if (method === 'DELETE') {
       if (user.role !== 'super_admin') throw new Error('Only Super Admin can delete a project.');
+      await ensureFirestoreOnline();
+      const actorUid = await requireAuthenticatedUid(user);
       const projRef = doc(db, 'projects', projectId);
       const projSnap = await withFirestoreRetry(() => getDoc(projRef));
       if (!projSnap.exists()) throw new Error('Project not found.');
@@ -2009,14 +2148,18 @@ export async function handleInventoryRequest<T = unknown>(
         );
       }
 
-      await withFirestoreRetry(() =>
-        updateDoc(projRef, {
-          is_deleted: true,
-          deleted_at: new Date().toISOString(),
-          deleted_by: userUid,
-          updatedAt: serverTimestamp(),
-        })
-      );
+      try {
+        await withFirestoreRetry(() =>
+          updateDoc(projRef, {
+            is_deleted: true,
+            deleted_at: new Date().toISOString(),
+            deleted_by: actorUid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `projects/${projectId}`);
+      }
 
       await writeInventoryAudit({
         entityType: 'project',
@@ -2089,6 +2232,7 @@ export async function handleInventoryRequest<T = unknown>(
 
   if (path === '/api/properties' && method === 'POST') {
     await ensureFirestoreOnline();
+    const actorUid = await requireAuthenticatedUid(user);
     const projectId = String(body.project_id || '').trim();
     if (!projectId) {
       throw new Error('Mandatory Project Master selection is required before saving a property.');
@@ -2118,7 +2262,7 @@ export async function handleInventoryRequest<T = unknown>(
           ...clean,
           image_count: imagesInput.length,
           cover_image_url: coverImageUrl,
-          created_by: userUid,
+          created_by: actorUid,
           created_by_name: actorName,
           is_deleted: false,
           deleted_at: null,
@@ -2141,7 +2285,7 @@ export async function handleInventoryRequest<T = unknown>(
             data_url: imagesInput[i].data_url,
             caption: imagesInput[i].caption,
             sort_order: i,
-            uploaded_by: userUid,
+            uploaded_by: actorUid,
             createdAt: serverTimestamp(),
           })
         );
@@ -2192,6 +2336,7 @@ export async function handleInventoryRequest<T = unknown>(
 
     if (method === 'PATCH') {
       await ensureFirestoreOnline();
+      const actorUid = await requireAuthenticatedUid(user);
       const propRef = doc(db, 'properties', propertyId);
       const propSnap = await withFirestoreRetry(() => getDoc(propRef));
       if (!propSnap.exists()) throw new Error('Property not found.');
@@ -2204,12 +2349,16 @@ export async function handleInventoryRequest<T = unknown>(
         if (!PROPERTY_AVAILABILITY_STATUSES.includes(nextStatus)) {
           throw new Error('Availability Status must be Available, On Hold, Sold, or Rented.');
         }
-        await withFirestoreRetry(() =>
-          updateDoc(propRef, {
-            availability_status: nextStatus,
-            updatedAt: serverTimestamp(),
-          })
-        );
+        try {
+          await withFirestoreRetry(() =>
+            updateDoc(propRef, {
+              availability_status: nextStatus,
+              updatedAt: serverTimestamp(),
+            })
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
+        }
         await writeInventoryAudit({
           entityType: 'property',
           entityId: propertyId,
@@ -2239,7 +2388,11 @@ export async function handleInventoryRequest<T = unknown>(
       const newImages = parseIncomingImages(body.new_images);
 
       for (const remId of removedImageIds) {
-        await deleteDoc(doc(db, 'properties', propertyId, 'images', remId)).catch(() => {});
+        try {
+          await deleteDoc(doc(db, 'properties', propertyId, 'images', remId));
+        } catch (error) {
+          handleFirestoreError(error, OperationType.DELETE, `properties/${propertyId}/images/${remId}`);
+        }
       }
 
       const existingRemaining = (await fetchEntityImages('properties', propertyId)).filter(
@@ -2249,17 +2402,21 @@ export async function handleInventoryRequest<T = unknown>(
 
       for (let i = 0; i < newImages.length; i++) {
         const imgId = uidGen('uimg');
-        await withFirestoreRetry(() =>
-          setDoc(doc(db, 'properties', propertyId, 'images', imgId), {
-            id: imgId,
-            parent_id: propertyId,
-            data_url: newImages[i].data_url,
-            caption: newImages[i].caption,
-            sort_order: baseSort + i,
-            uploaded_by: userUid,
-            createdAt: serverTimestamp(),
-          })
-        );
+        try {
+          await withFirestoreRetry(() =>
+            setDoc(doc(db, 'properties', propertyId, 'images', imgId), {
+              id: imgId,
+              parent_id: propertyId,
+              data_url: newImages[i].data_url,
+              caption: newImages[i].caption,
+              sort_order: baseSort + i,
+              uploaded_by: actorUid,
+              createdAt: serverTimestamp(),
+            })
+          );
+        } catch (error) {
+          handleFirestoreError(error, OperationType.CREATE, `properties/${propertyId}/images/${imgId}`);
+        }
       }
 
       const allFinalImages = await fetchEntityImages('properties', propertyId);
@@ -2303,19 +2460,25 @@ export async function handleInventoryRequest<T = unknown>(
 
     if (method === 'DELETE') {
       if (user.role !== 'super_admin') throw new Error('Only Super Admin can delete a property.');
+      await ensureFirestoreOnline();
+      const actorUid = await requireAuthenticatedUid(user);
       const propRef = doc(db, 'properties', propertyId);
       const propSnap = await withFirestoreRetry(() => getDoc(propRef));
       if (!propSnap.exists()) throw new Error('Property not found.');
       const current = mapPropertyDoc(propSnap.id, propSnap.data() as Record<string, unknown>);
 
-      await withFirestoreRetry(() =>
-        updateDoc(propRef, {
-          is_deleted: true,
-          deleted_at: new Date().toISOString(),
-          deleted_by: userUid,
-          updatedAt: serverTimestamp(),
-        })
-      );
+      try {
+        await withFirestoreRetry(() =>
+          updateDoc(propRef, {
+            is_deleted: true,
+            deleted_at: new Date().toISOString(),
+            deleted_by: actorUid,
+            updatedAt: serverTimestamp(),
+          })
+        );
+      } catch (error) {
+        handleFirestoreError(error, OperationType.UPDATE, `properties/${propertyId}`);
+      }
 
       await writeInventoryAudit({
         entityType: 'property',
