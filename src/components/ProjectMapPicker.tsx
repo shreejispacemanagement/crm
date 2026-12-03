@@ -88,7 +88,7 @@ export const ProjectMapPicker: React.FC<ProjectMapPickerProps> = ({
       setResolving(true);
       try {
         const token = auth.currentUser ? await auth.currentUser.getIdToken() : '';
-        const res = await fetch('./api/maps/resolve-link', {
+        const res = await fetch('/api/maps/resolve-link', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',

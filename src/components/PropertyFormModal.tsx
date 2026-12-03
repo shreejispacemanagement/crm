@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiFetch,
   formatAmountInWords,
+  formatCrmError,
   getMobileValidationError,
   handleMobileFieldChange,
 } from '../lib/api.ts';
@@ -84,6 +85,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   const seed = initialProperty || duplicateFromProperty;
   const isDuplicateMode = Boolean(duplicateFromProperty && !initialProperty);
   const formScrollRef = useRef<HTMLFormElement | null>(null);
+  const savingRef = useRef(false);
   const [activeSection, setActiveSection] = useState<number>(1);
 
   const jumpToSection = (num: number) => {
@@ -443,6 +445,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     setError(null);
 
     if (!selectedProjectId || !selectedProject) {
@@ -519,6 +522,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       }
     }
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const payload: Record<string, unknown> = {
@@ -591,8 +595,9 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
         onSaved(res.property);
       }
     } catch (err) {
-      setError((err as Error).message || 'Unable to save property.');
+      setError(formatCrmError(err, 'Unable to save property.'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -658,6 +663,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
           ref={formScrollRef}
           onScroll={handleFormScroll}
           onSubmit={handleSubmit}
+          noValidate
           className="flex-1 overflow-y-auto p-5 space-y-6"
         >
           {error && (

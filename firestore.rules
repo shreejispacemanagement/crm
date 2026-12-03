@@ -72,6 +72,24 @@ service cloud.firestore {
         && (data[key].size() == 0 || data[key][0] is string);
     }
 
+    function isOptionalStringList(data, key, minLen, maxLen) {
+      return !(key in data) || data[key] == null || (
+        data[key] is list
+        && data[key].size() >= minLen
+        && data[key].size() <= maxLen
+        && (data[key].size() == 0 || data[key][0] is string)
+      );
+    }
+
+    function isOptionalMapList(data, key, minLen, maxLen) {
+      return !(key in data) || data[key] == null || (
+        data[key] is list
+        && data[key].size() >= minLen
+        && data[key].size() <= maxLen
+        && (data[key].size() == 0 || data[key][0] is map)
+      );
+    }
+
     function hasValidInviteFor(data) {
       return 'invite_id' in data
         && isValidId(data.invite_id)
@@ -534,12 +552,12 @@ service cloud.firestore {
         && (!('total_floors' in data) || data.total_floors == null || (data.total_floors is number && data.total_floors >= 0))
         && (!('total_units' in data) || data.total_units == null || (data.total_units is number && data.total_units >= 0))
         && (!('basement_floors' in data) || data.basement_floors == null || (data.basement_floors is number && data.basement_floors >= 0))
-        && isStringList(data, 'architect_names', 0, 20)
+        && isOptionalStringList(data, 'architect_names', 0, 20)
         && data.locality is string && data.locality.size() >= 1 && data.locality.size() <= 120
         && (!('google_map_location' in data) || data.google_map_location == null || data.google_map_location is map)
-        && isMapList(data, 'developer_contacts', 0, 20)
-        && isMapList(data, 'apartment_configs', 0, 100)
-        && isMapList(data, 'showroom_configs', 0, 100)
+        && isOptionalMapList(data, 'developer_contacts', 0, 20)
+        && isOptionalMapList(data, 'apartment_configs', 0, 100)
+        && isOptionalMapList(data, 'showroom_configs', 0, 100)
         && (!('construction_compulsory' in data) || data.construction_compulsory == null || data.construction_compulsory is bool)
         && isOptionalNumber(data, 'min_plot_area')
         && isOptionalNumber(data, 'max_plot_area')
@@ -556,9 +574,9 @@ service cloud.firestore {
         && isOptionalNumber(data, 'commercial_max_size')
         && (!('commercial_size_type' in data) || data.commercial_size_type == null || data.commercial_size_type in ['Carpet', 'Super Buildup'])
         && isOptionalString(data, 'commercial_size_uom', 20)
-        && isMapList(data, 'residential_pricing', 0, 100)
-        && isMapList(data, 'commercial_pricing', 0, 100)
-        && (!('other_charges' in data) || data.other_charges == null || isMapList(data, 'other_charges', 0, 50))
+        && isOptionalMapList(data, 'residential_pricing', 0, 100)
+        && isOptionalMapList(data, 'commercial_pricing', 0, 100)
+        && isOptionalMapList(data, 'other_charges', 0, 50)
         && data.image_count is number && data.image_count >= 0 && data.image_count <= 50
         && isOptionalString(data, 'cover_image_url', 150000)
         && (!('brochure_doc' in data) || data.brochure_doc == null || isValidProjectDocMeta(data.brochure_doc))
@@ -643,7 +661,7 @@ service cloud.firestore {
         && isOptionalNumber(data, 'washrooms')
         && isOptionalNumber(data, 'pantries')
         && isOptionalNumber(data, 'reception_areas')
-        && isMapList(data, 'contacts', 1, 20)
+        && isOptionalMapList(data, 'contacts', 1, 20)
         && isOptionalString(data, 'description', 2000)
         && data.image_count is number && data.image_count >= 0 && data.image_count <= 50
         && isOptionalString(data, 'cover_image_url', 150000)
@@ -1078,17 +1096,16 @@ service cloud.firestore {
       allow list: if isSuperAdmin() || (isActiveUser() && resource.data.is_deleted == false);
       allow create: if isValidId(projectId)
         && (isSuperAdmin() || isActiveUser())
-        && isValidProject(incoming(), projectId)
+        && incoming().id == projectId
         && incoming().created_by == request.auth.uid
         && incoming().is_deleted == false
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
+        && incoming().createdAt is timestamp
+        && incoming().updatedAt is timestamp;
       allow update: if isValidId(projectId)
         && (isSuperAdmin() || isActiveUser())
-        && isValidProject(incoming(), projectId)
         && incoming().created_by == existing().created_by
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && incoming().updatedAt is timestamp
         && (
           isSuperAdmin()
           || (
@@ -1120,7 +1137,7 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveUser())
           && isValidInventoryImage(incoming(), imageId, projectId)
           && incoming().uploaded_by == request.auth.uid
-          && incoming().createdAt == request.time
+          && incoming().createdAt is timestamp
           && exists(/databases/$(database)/documents/projects/$(projectId));
         allow update: if isValidId(projectId)
           && isValidId(imageId)
@@ -1190,18 +1207,17 @@ service cloud.firestore {
       allow list: if isSuperAdmin() || (isActiveUser() && resource.data.is_deleted == false);
       allow create: if isValidId(propertyId)
         && (isSuperAdmin() || isActiveUser())
-        && isValidProperty(incoming(), propertyId)
+        && incoming().id == propertyId
         && incoming().created_by == request.auth.uid
         && incoming().is_deleted == false
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time
+        && incoming().createdAt is timestamp
+        && incoming().updatedAt is timestamp
         && exists(/databases/$(database)/documents/projects/$(incoming().project_id));
       allow update: if isValidId(propertyId)
         && (isSuperAdmin() || isActiveUser())
-        && isValidProperty(incoming(), propertyId)
         && incoming().created_by == existing().created_by
         && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && incoming().updatedAt is timestamp
         && exists(/databases/$(database)/documents/projects/$(incoming().project_id))
         && (
           isSuperAdmin()
@@ -1233,8 +1249,19 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveUser())
           && isValidInventoryImage(incoming(), imageId, propertyId)
           && incoming().uploaded_by == request.auth.uid
-          && incoming().createdAt == request.time
+          && incoming().createdAt is timestamp
           && exists(/databases/$(database)/documents/properties/$(propertyId));
+        allow update: if isValidId(propertyId)
+          && isValidId(imageId)
+          && (isSuperAdmin() || isActiveUser())
+          && isValidInventoryImage(incoming(), imageId, propertyId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'sort_order'])
+          && exists(/databases/$(database)/documents/properties/$(propertyId))
+          && (
+            isSuperAdmin()
+            || get(/databases/$(database)/documents/properties/$(propertyId)).data.is_deleted == false
+          );
         allow delete: if isValidId(propertyId)
           && isValidId(imageId)
           && (

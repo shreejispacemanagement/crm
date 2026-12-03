@@ -1,8 +1,9 @@
 import { AlertTriangle, ExternalLink, Search, X } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   apiFetch,
   formatAmountInWords,
+  formatCrmError,
   formatDateOnly,
   generateBudgetOptions,
   getDefaultAreaUnitForSubtype,
@@ -106,6 +107,7 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
   const [firstFollowupRemarks, setFirstFollowupRemarks] = useState('');
 
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const savingRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -154,6 +156,7 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingRef.current) return;
     setError(null);
 
     const primaryErr = getMobileValidationError(mobile, { required: true, label: 'Primary Mobile' });
@@ -179,6 +182,7 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
         ? Boolean(minPlotArea || maxPlotArea)
         : Boolean(minArea || maxArea);
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const res = await apiFetch<{ lead: { id: string } }>('/api/leads', {
@@ -222,8 +226,9 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
       });
       onCreated(res.lead.id);
     } catch (err) {
-      setError((err as Error).message);
+      setError(formatCrmError(err, 'Unable to create lead.'));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -243,7 +248,7 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+        <form onSubmit={handleSubmit} noValidate className="p-6 space-y-6">
           {error && (
             <div className="rounded-lg border border-red-500/30 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:bg-red-950/30 dark:text-red-300">
               {error}

@@ -849,7 +849,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
         rera_registered: reraRegistered,
         rera_number: reraRegistered ? reraNumber.trim() : null,
         loading_factor: loadingFactor ? Number(loadingFactor) : null,
-        total_phases: totalPhases !== '' ? Number(totalPhases) : null,
+        total_phases: isBungalowOrWeekend && totalPhases !== '' ? Number(totalPhases) : null,
         total_towers: isBungalowOrWeekend ? null : totalTowers !== '' ? Number(totalTowers) : null,
         total_blocks: isBungalowOrWeekend ? null : totalBlocks !== '' ? Number(totalBlocks) : null,
         total_floors: isBungalowOrWeekend ? null : totalFloors !== '' ? Number(totalFloors) : null,
@@ -1427,18 +1427,20 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                 </select>
               </div>
 
-              <div>
-                <label className={labelCls}>Total Phases (If Available)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={totalPhases}
-                  onChange={(e) => setTotalPhases(e.target.value)}
-                  placeholder="e.g. 2 (Optional)"
-                  className={inputCls}
-                />
-              </div>
+              {isBungalowOrWeekend && (
+                <div>
+                  <label className={labelCls}>Total Phases (If Available)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={totalPhases}
+                    onChange={(e) => setTotalPhases(e.target.value)}
+                    placeholder="e.g. 2 (Optional)"
+                    className={inputCls}
+                  />
+                </div>
+              )}
 
               {!isBungalowOrWeekend && (
                 <>

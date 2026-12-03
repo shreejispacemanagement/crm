@@ -478,9 +478,22 @@ export interface ProjectResidentialPricingRow {
   total_price: number | null;
 }
 
+export interface ProjectCommercialConfigRow {
+  id: string;
+  subtype: string;
+  floor_from: string;
+  floor_to: string;
+  min_size: number | null;
+  max_size: number | null;
+  size_type: InventorySizeType;
+  uom: InventoryAreaUom;
+}
+
 export interface ProjectCommercialPricingRow {
   id: string;
-  floor: string;
+  subtype: string;
+  floor_from: string;
+  floor_to: string;
   min_size: number | null;
   max_size: number | null;
   size_type?: InventorySizeType | null;
@@ -538,7 +551,7 @@ export interface ProjectRecord {
   project_land_area: number | null;
   project_land_area_uom: InventoryAreaUom | null;
   project_type: ProjectType;
-  property_subtype: ProjectSubType;
+  property_subtype: string;
   apartment_category: ApartmentCategory | null;
   project_status: ProjectStatus;
   possession_date: string | null;
@@ -558,6 +571,7 @@ export interface ProjectRecord {
   developer_contacts: ProjectDeveloperContact[];
   apartment_configs: ProjectApartmentConfigRow[];
   showroom_configs: ProjectShowroomConfigRow[];
+  commercial_configs: ProjectCommercialConfigRow[];
   construction_compulsory: boolean | null;
   min_plot_area: number | null;
   max_plot_area: number | null;

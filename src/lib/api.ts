@@ -44,6 +44,37 @@ export async function apiDownload(url: string, filename: string, options: Reques
   await dispatchCrmDownload(url, filename, options, currentCrmUser);
 }
 
+export function formatCrmError(err: unknown, defaultMessage = 'Operation failed. Please try again.'): string {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const trimmed = raw.trim();
+  if (!trimmed) return defaultMessage;
+
+  const jsonStart = trimmed.indexOf('{');
+  if (jsonStart !== -1 && (trimmed.startsWith('{') || trimmed.startsWith('Firestore Error:'))) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as {
+        error?: string;
+        path?: string;
+        authInfo?: { userId?: string | null; emailVerified?: boolean };
+      };
+      const baseErr = parsed.error || '';
+      if (baseErr.toLowerCase().includes('missing or insufficient permissions')) {
+        if (!parsed.authInfo?.userId) {
+          return 'Your sign-in session expired. Please refresh, sign in with Google, and try again.';
+        }
+        if (parsed.authInfo.emailVerified === false) {
+          return 'Your Google email must be verified before performing this action.';
+        }
+        return `Permission denied${parsed.path ? ` (${parsed.path})` : ''}. Please check with Super Admin if you need access.`;
+      }
+      if (baseErr) return baseErr;
+    } catch {
+      // fall through
+    }
+  }
+  return trimmed;
+}
+
 export function formatINR(amount: number | null | undefined, compact = false): string {
   if (amount === null || amount === undefined || Number.isNaN(amount)) return '—';
   if (compact) {

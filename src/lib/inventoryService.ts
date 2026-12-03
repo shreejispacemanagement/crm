@@ -635,7 +635,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     projectType === 'Residential' &&
     (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes');
 
-  const totalPhases = parseProjectCount(body.total_phases, 'Total Phases');
+  const totalPhases = isBungalowOrWeekend ? parseProjectCount(body.total_phases, 'Total Phases') : null;
   const totalTowers = isBungalowOrWeekend ? null : parseProjectCount(body.total_towers, 'Total Towers');
   const totalBlocks = isBungalowOrWeekend ? null : parseProjectCount(body.total_blocks, 'Total Blocks');
   const totalFloors = isBungalowOrWeekend ? null : parseProjectCount(body.total_floors, 'Total Floors');
@@ -750,7 +750,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         let terraceArea: number | null = null;
         let terraceUom: InventoryAreaUom | null = null;
         const size = toFiniteNumberOrNull(r.size);
-        const sizeType = asSizeTypeOrNull(r.size_type) || 'Carpet';
+        const sizeType = asSizeTypeOrNull(r.size_type) || 'Super Buildup';
         const uom = asAreaUomOrNull(r.uom) || 'Sq. Ft.';
         if (!block && !bhk && size === null) continue;
         if (!block || !bhk || size === null || size <= 0) {
@@ -828,7 +828,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
       }
       constructionSizeType =
         minConstructionArea !== null || maxConstructionArea !== null
-          ? asSizeTypeOrNull(body.construction_size_type) || 'Carpet'
+          ? asSizeTypeOrNull(body.construction_size_type) || 'Super Buildup'
           : asSizeTypeOrNull(body.construction_size_type);
       constructionAreaUom =
         minConstructionArea !== null || maxConstructionArea !== null
