@@ -1,5 +1,5 @@
 import { type User, onAuthStateChanged } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore/lite';
 import {
   BarChart3,
   Bell,
@@ -207,14 +207,19 @@ export default function App() {
     };
   }, []);
 
-  // User Document Sync for Deactivation / Profile Updates (unary getDoc avoids WatchStream target desync)
+  // User Document Sync for Deactivation / Profile Updates
   const userUid = user?.uid || user?.id || null;
   useEffect(() => {
     if (!userUid) return;
     let active = true;
+    let lastSyncAt = Date.now();
 
     const syncUserProfile = async () => {
       if (!active || !auth.currentUser) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastSyncAt < 30000) return;
+      lastSyncAt = now;
       try {
         const snap = await withFirestoreRetry(() => getDoc(doc(db, 'users', userUid)), 2);
         if (!active || !auth.currentUser) return;
@@ -243,7 +248,7 @@ export default function App() {
     document.addEventListener('visibilitychange', onVisibility);
     const interval = window.setInterval(() => {
       void syncUserProfile();
-    }, 30000);
+    }, 120000);
 
     return () => {
       active = false;
@@ -277,13 +282,14 @@ export default function App() {
       loadWorkspaceMeta();
       const interval = window.setInterval(() => {
         if (!activeUserRef.current) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
         apiFetch<{ notifications: NotificationItem[]; unreadCount: number }>('/api/notifications')
           .then((n) => {
             setNotifications(n.notifications);
             setUnreadCount(n.unreadCount);
           })
           .catch(() => {});
-      }, 30000);
+      }, 60000);
       return () => window.clearInterval(interval);
     }
   }, [userUid, loadWorkspaceMeta]);

@@ -14,6 +14,7 @@ import {
   apiFetch,
   formatAmountInWords,
   formatCrmError,
+  formatINR,
   getMobileValidationError,
   handleMobileFieldChange,
 } from '../lib/api.ts';
@@ -22,17 +23,27 @@ import {
   COMMERCIAL_FLOOR_OPTIONS,
   INVENTORY_AREA_UOMS,
   INVENTORY_RATE_UOMS,
+  INVENTORY_SIZE_TYPES,
+  PROJECT_OTHER_CHARGE_TYPES,
+  PROJECT_OTHER_CHARGE_UOMS,
   PROPERTY_AVAILABILITY_STATUSES,
   PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
   buildFloorOptionsUpTo,
+  computePropertyPricingBreakdown,
   getFloorRangeList,
+  isAreaBasedOtherChargeUom,
+  normalizeInventorySizeType,
   parseCommercialSubtypes,
   parseFloorNumber,
   type InventoryAreaUom,
   type InventoryImageRecord,
   type InventoryRateUom,
+  type InventorySizeType,
   type MasterItem,
+  type ProjectOtherChargeRow,
+  type ProjectOtherChargeType,
+  type ProjectOtherChargeUom,
   type ProjectRecord,
   type ProjectSubType,
   type ProjectType,
@@ -161,8 +172,18 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   const [priceRateUom, setPriceRateUom] = useState<InventoryRateUom>(
     seed?.price_rate_uom || 'Per Sq. Ft.'
   );
+  const [priceRateSizeType, setPriceRateSizeType] = useState<InventorySizeType>(
+    normalizeInventorySizeType(seed?.price_rate_size_type) || 'Super Built-Up'
+  );
   const [totalPrice, setTotalPrice] = useState(
-    !isDuplicateMode && seed?.total_price != null ? String(seed.total_price) : ''
+    !isDuplicateMode && seed?.pricing_basis !== 'per_area' && seed?.total_price != null
+      ? String(seed.total_price)
+      : ''
+  );
+  const [otherCharges, setOtherCharges] = useState<ProjectOtherChargeRow[]>(() =>
+    !isDuplicateMode && initialProperty?.other_charges && initialProperty.other_charges.length > 0
+      ? initialProperty.other_charges.map((oc) => ({ ...oc }))
+      : []
   );
 
   // Area Measurements (Section 6.9)
@@ -322,9 +343,13 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     setBlock('');
     setFloor('');
     setBhkConfig('');
+    if (!isEdit) setOtherCharges([]);
   };
 
   const handleSelectProject = (projectId: string) => {
+    if (projectId !== selectedProjectId && !isEdit) {
+      setOtherCharges([]);
+    }
     setSelectedProjectId(projectId);
     const proj = projects.find((p) => p.id === projectId);
     if (proj) {
@@ -455,6 +480,54 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   const showCommercialLayout = unitSubtype === 'Offices' || unitSubtype === 'Corporate Houses';
   const showPlotFields = unitSubtype === 'Bungalows' || unitSubtype === 'Weekend Homes';
 
+  const pricingBreakdown = useMemo(() => {
+    const parseNum = (s: string) => {
+      if (!s) return null;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : null;
+    };
+    return computePropertyPricingBreakdown({
+      pricing_basis: pricingBasis,
+      price_rate: parseNum(priceRate),
+      price_rate_uom: priceRateUom,
+      price_rate_size_type: priceRateSizeType,
+      total_price: parseNum(totalPrice),
+      super_built_up_area: parseNum(superBuiltUpArea),
+      super_built_up_area_uom: superBuiltUpAreaUom,
+      carpet_area: parseNum(carpetArea),
+      carpet_area_uom: carpetAreaUom,
+      other_charges: otherCharges,
+    });
+  }, [
+    pricingBasis,
+    priceRate,
+    priceRateUom,
+    priceRateSizeType,
+    totalPrice,
+    superBuiltUpArea,
+    superBuiltUpAreaUom,
+    carpetArea,
+    carpetAreaUom,
+    otherCharges,
+  ]);
+
+  const handleAddProjectOtherCharge = (projCharge: ProjectOtherChargeRow) => {
+    const areaBased = isAreaBasedOtherChargeUom(projCharge.uom);
+    setOtherCharges((prev) => [
+      ...prev,
+      {
+        id: nextDraftId('poc'),
+        charge_type: projCharge.charge_type,
+        rate: projCharge.rate,
+        uom: projCharge.uom,
+        size_type: areaBased
+          ? normalizeInventorySizeType(projCharge.size_type) || 'Super Built-Up'
+          : null,
+        notes: projCharge.notes || null,
+      },
+    ]);
+  };
+
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
@@ -533,7 +606,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     const numericChecks: Array<[string, string, boolean]> = [
       ['Carpet Area', carpetArea, false],
       ['Built-up Area', builtUpArea, false],
-      ['Super Built-up Area', superBuiltUpArea, false],
+      ['Super Built-Up Area', superBuiltUpArea, false],
       ...(showPlotFields
         ? ([
             ['Plot Area', plotArea, false],
@@ -600,7 +673,14 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
         pricing_basis: pricingBasis,
         price_rate: pricingBasis === 'per_area' && priceRate ? Number(priceRate) : null,
         price_rate_uom: pricingBasis === 'per_area' ? priceRateUom : null,
-        total_price: pricingBasis === 'total_price' && totalPrice ? Number(totalPrice) : null,
+        price_rate_size_type: pricingBasis === 'per_area' ? priceRateSizeType : null,
+        total_price:
+          pricingBasis === 'total_price' && totalPrice
+            ? Number(totalPrice)
+            : pricingBasis === 'per_area'
+            ? pricingBreakdown.grandTotal
+            : null,
+        other_charges: otherCharges.filter((oc) => oc.rate !== null || (oc.notes && oc.notes.trim().length > 0)),
         carpet_area: carpetArea ? Number(carpetArea) : null,
         carpet_area_uom: carpetArea ? carpetAreaUom : null,
         built_up_area: builtUpArea ? Number(builtUpArea) : null,
@@ -1118,7 +1198,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className={labelCls}>Super Built-up Area (Optional)</label>
+                <label className={labelCls}>Super Built-Up Area (Optional)</label>
                 <div className="flex gap-1.5">
                   <input
                     type="number"
@@ -1411,7 +1491,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
           </section>
 
           {/* SECTION 4: MANDATORY PROPERTY-SPECIFIC PRICING (AFTER AREA MEASUREMENTS) */}
-          <section data-form-section="4" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+          <section data-form-section="4" className="space-y-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
               4. Property-Specific {transactionType === 'Rent' ? 'Rent Pricing' : 'Asking Sale Pricing'} (Mandatory)
             </h3>
@@ -1444,7 +1524,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
             {pricingBasis === 'total_price' ? (
               <div className="max-w-md space-y-1">
                 <label className={labelCls}>
-                  {transactionType === 'Rent' ? 'Monthly Rent Amount (₹) *' : 'Asking Sale Price (₹) *'}
+                  {transactionType === 'Rent' ? 'Base Monthly Rent Amount (₹) *' : 'Base Asking Sale Price (₹) *'}
                 </label>
                 <div className="flex items-center gap-3">
                   <input
@@ -1465,36 +1545,354 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
-                <div>
-                  <label className={labelCls}>
-                    {transactionType === 'Rent' ? 'Rent Rate (₹) *' : 'Sale Rate (₹) *'}
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={priceRate}
-                    onChange={(e) => setPriceRate(e.target.value)}
-                    placeholder={transactionType === 'Rent' ? 'e.g. 75' : 'e.g. 7800'}
-                    required
-                    className={inputCls}
-                  />
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-2xl">
+                  <div>
+                    <label className={labelCls}>
+                      {transactionType === 'Rent' ? 'Rent Rate (₹) *' : 'Sale Rate (₹) *'}
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      step="any"
+                      value={priceRate}
+                      onChange={(e) => setPriceRate(e.target.value)}
+                      placeholder={transactionType === 'Rent' ? 'e.g. 75' : 'e.g. 7800'}
+                      required
+                      className={inputCls}
+                    />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Rate UOM *</label>
+                    <select
+                      value={priceRateUom}
+                      onChange={(e) => setPriceRateUom(e.target.value as InventoryRateUom)}
+                      className={inputCls}
+                    >
+                      {INVENTORY_RATE_UOMS.map((u) => (
+                        <option key={u} value={u}>
+                          {u}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={labelCls}>Calculate On (Area Basis) *</label>
+                    <select
+                      value={priceRateSizeType}
+                      onChange={(e) => setPriceRateSizeType(e.target.value as InventorySizeType)}
+                      className={inputCls}
+                    >
+                      {INVENTORY_SIZE_TYPES.map((st) => (
+                        <option key={st} value={st}>
+                          {st}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 </div>
+                {pricingBreakdown.missingBaseAreaType && (
+                  <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                    Enter {pricingBreakdown.missingBaseAreaType} Area in Section 3 above to automatically calculate the total price.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Other Charges (Fetched from Project or Added via +) */}
+            <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC]/70 p-3.5 space-y-3 dark:border-[#1E3349] dark:bg-[#0C141E]/60">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <label className={labelCls}>Rate UOM *</label>
-                  <select
-                    value={priceRateUom}
-                    onChange={(e) => setPriceRateUom(e.target.value as InventoryRateUom)}
-                    className={inputCls}
-                  >
-                    {INVENTORY_RATE_UOMS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
+                  <h4 className="text-xs font-bold text-[#16273A] dark:text-white">
+                    Other Charges (Optional)
+                  </h4>
+                  <p className="text-[11px] text-[#737373]">
+                    Not added by default. Click + to add charges from the linked project or enter a custom charge.
+                  </p>
                 </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setOtherCharges((prev) => [
+                      ...prev,
+                      {
+                        id: nextDraftId('poc'),
+                        charge_type: 'Other Charges',
+                        rate: null,
+                        uom: 'Per Sq. Ft.',
+                        size_type: 'Super Built-Up',
+                        notes: null,
+                      },
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-[#C99B56]"
+                >
+                  <Plus className="h-3.5 w-3.5" /> Add Other Charge
+                </button>
+              </div>
+
+              {selectedProject && selectedProject.other_charges.length > 0 && (
+                <div className="rounded-lg border border-dashed border-[#C99B56]/50 bg-[#FBF6EE]/70 p-2.5 space-y-2 dark:border-[#C99B56]/30 dark:bg-[#2A2318]/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold text-[#16273A] dark:text-[#C99B56]">
+                      Available from Project ({selectedProject.project_code}) — click + to add:
+                    </span>
+                    {selectedProject.other_charges.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          for (const oc of selectedProject.other_charges) {
+                            const already = otherCharges.some(
+                              (cur) =>
+                                cur.charge_type === oc.charge_type &&
+                                cur.rate === oc.rate &&
+                                cur.uom === oc.uom
+                            );
+                            if (!already) handleAddProjectOtherCharge(oc);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded border border-[#C99B56]/60 bg-white px-2 py-0.5 text-[10px] font-semibold text-[#16273A] hover:bg-[#F5E9D3] dark:bg-[#121E2C] dark:text-[#C99B56]"
+                      >
+                        <Plus className="h-3 w-3" /> Add All ({selectedProject.other_charges.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedProject.other_charges.map((oc, idx) => {
+                      const normSizeType = isAreaBasedOtherChargeUom(oc.uom)
+                        ? normalizeInventorySizeType(oc.size_type) || 'Super Built-Up'
+                        : null;
+                      return (
+                        <button
+                          key={oc.id || `${oc.charge_type}-${idx}`}
+                          type="button"
+                          onClick={() => handleAddProjectOtherCharge(oc)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-medium text-[#16273A] hover:border-[#C99B56] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                          title="Click + to add this charge to the property"
+                        >
+                          <Plus className="h-3.5 w-3.5 text-[#C99B56] shrink-0" />
+                          <span>{oc.charge_type}</span>
+                          {oc.rate !== null && oc.rate !== undefined && (
+                            <span className="font-mono-tabular text-[10px] text-[#737373]">
+                              · {formatINR(oc.rate)} {oc.uom}
+                              {normSizeType ? ` (${normSizeType})` : ''}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {otherCharges.length > 0 && (
+                <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl bg-white dark:border-[#1E3349] dark:bg-[#121E2C]">
+                  <table className="min-w-full text-xs">
+                    <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                      <tr>
+                        <th className="px-3 py-2 text-left min-w-[165px]">Type of Charges</th>
+                        <th className="px-3 py-2 text-left min-w-[110px]">Rate (₹)</th>
+                        <th className="px-3 py-2 text-left min-w-[125px]">UOM</th>
+                        <th className="px-3 py-2 text-left min-w-[140px]">Super Built-Up / Carpet</th>
+                        <th className="px-3 py-2 text-right min-w-[115px]">Calculated (₹)</th>
+                        <th className="px-3 py-2 text-left min-w-[140px]">Notes</th>
+                        <th className="px-2 py-2 w-9" />
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                      {otherCharges.map((row, idx) => {
+                        const areaBased = isAreaBasedOtherChargeUom(row.uom);
+                        const calcItem = pricingBreakdown.chargeItems[idx];
+                        return (
+                          <tr key={row.id}>
+                            <td className="p-2">
+                              <select
+                                value={row.charge_type}
+                                onChange={(e) =>
+                                  setOtherCharges((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? { ...r, charge_type: e.target.value as ProjectOtherChargeType }
+                                        : r
+                                    )
+                                  )
+                                }
+                                className={inputCls}
+                              >
+                                {PROJECT_OTHER_CHARGE_TYPES.map((ct) => (
+                                  <option key={ct} value={ct}>
+                                    {ct}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="p-2">
+                              <input
+                                type="number"
+                                min="0"
+                                step="any"
+                                value={row.rate ?? ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const parsed = raw === '' ? null : Number(raw);
+                                  setOtherCharges((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? {
+                                            ...r,
+                                            rate: parsed !== null && Number.isFinite(parsed) ? parsed : null,
+                                          }
+                                        : r
+                                    )
+                                  );
+                                }}
+                                placeholder="e.g. 150"
+                                className={inputCls}
+                              />
+                            </td>
+                            <td className="p-2">
+                              <select
+                                value={row.uom}
+                                onChange={(e) => {
+                                  const nextUom = e.target.value as ProjectOtherChargeUom;
+                                  const nextAreaBased = isAreaBasedOtherChargeUom(nextUom);
+                                  setOtherCharges((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx
+                                        ? {
+                                            ...r,
+                                            uom: nextUom,
+                                            size_type: nextAreaBased
+                                              ? normalizeInventorySizeType(r.size_type) || 'Super Built-Up'
+                                              : null,
+                                          }
+                                        : r
+                                    )
+                                  );
+                                }}
+                                className={inputCls}
+                              >
+                                {PROJECT_OTHER_CHARGE_UOMS.map((u) => (
+                                  <option key={u} value={u}>
+                                    {u}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="p-2">
+                              {areaBased ? (
+                                <select
+                                  value={normalizeInventorySizeType(row.size_type) || 'Super Built-Up'}
+                                  onChange={(e) =>
+                                    setOtherCharges((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx
+                                          ? { ...r, size_type: e.target.value as InventorySizeType }
+                                          : r
+                                      )
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {INVENTORY_SIZE_TYPES.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <span className="text-[11px] text-[#737373] px-2">Fixed / N/A</span>
+                              )}
+                            </td>
+                            <td className="p-2 text-right font-mono-tabular whitespace-nowrap">
+                              {calcItem?.amount != null ? (
+                                <span className="font-semibold text-[#16273A] dark:text-white">
+                                  {formatINR(calcItem.amount)}
+                                </span>
+                              ) : calcItem?.missingAreaType ? (
+                                <span className="text-[10px] text-amber-600 dark:text-amber-300">
+                                  Needs {calcItem.missingAreaType}
+                                </span>
+                              ) : (
+                                <span className="text-[#737373]">—</span>
+                              )}
+                            </td>
+                            <td className="p-2">
+                              <input
+                                type="text"
+                                maxLength={300}
+                                value={row.notes || ''}
+                                onChange={(e) =>
+                                  setOtherCharges((prev) =>
+                                    prev.map((r, i) =>
+                                      i === idx ? { ...r, notes: e.target.value || null } : r
+                                    )
+                                  )
+                                }
+                                placeholder="Optional notes"
+                                className={inputCls}
+                              />
+                            </td>
+                            <td className="p-2 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setOtherCharges((prev) => prev.filter((_, i) => i !== idx))
+                                }
+                                className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {(pricingBreakdown.basePrice !== null || pricingBreakdown.otherChargesTotal > 0) && (
+              <div className="rounded-xl border border-[#C99B56]/40 bg-[#FBF6EE] px-4 py-3 flex flex-wrap items-center justify-between gap-3 dark:bg-[#2A2318]/60 dark:border-[#C99B56]/30">
+                <div className="flex flex-wrap items-center gap-4 text-xs">
+                  {pricingBreakdown.basePrice !== null && (
+                    <div>
+                      <span className="text-[#737373]">
+                        {pricingBasis === 'per_area'
+                          ? `Base (${priceRateSizeType})`
+                          : transactionType === 'Rent'
+                          ? 'Base Monthly Rent'
+                          : 'Base Price'}
+                        :{' '}
+                      </span>
+                      <span className="font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                        {formatINR(pricingBreakdown.basePrice)}
+                      </span>
+                    </div>
+                  )}
+                  {pricingBreakdown.otherChargesTotal > 0 && (
+                    <div>
+                      <span className="text-[#737373]">+ Other Charges: </span>
+                      <span className="font-semibold font-mono-tabular text-[#16273A] dark:text-white">
+                        {formatINR(pricingBreakdown.otherChargesTotal)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                {pricingBreakdown.grandTotal !== null && (
+                  <div className="text-right">
+                    <span className="text-[11px] uppercase tracking-wider font-semibold text-[#737373] mr-2">
+                      Total {transactionType === 'Rent' ? 'Monthly Rent' : 'Price'}:
+                    </span>
+                    <span className="text-sm font-bold font-mono-tabular text-[#16273A] dark:text-white">
+                      {formatINR(pricingBreakdown.grandTotal)}
+                    </span>
+                    <span className="ml-2 text-xs font-semibold text-[#C99B56]">
+                      (₹{formatAmountInWords(pricingBreakdown.grandTotal)})
+                    </span>
+                  </div>
+                )}
               </div>
             )}
           </section>

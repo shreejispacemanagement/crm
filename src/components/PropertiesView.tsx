@@ -18,6 +18,7 @@ import {
   PROPERTY_AVAILABILITY_STATUSES,
   PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
+  computePropertyPricingBreakdown,
   type InventoryAreaUom,
   type MasterItem,
   type ProjectRecord,
@@ -279,10 +280,19 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
   }, [properties]);
 
   const formatPropertyPrice = (p: PropertyRecord) => {
+    const breakdown = computePropertyPricingBreakdown(p);
+    const suffix = p.transaction_type === 'Rent' ? '/mo' : '';
     if (p.pricing_basis === 'per_area') {
-      return `${formatINR(p.price_rate)} / ${p.price_rate_uom?.replace(/^Per\s+/i, '') || 'Sq. Ft.'}`;
+      const rateStr = `${formatINR(p.price_rate)} / ${p.price_rate_uom?.replace(/^Per\s+/i, '') || 'Sq. Ft.'}`;
+      if (breakdown.grandTotal !== null) {
+        return `${formatINR(breakdown.grandTotal, true)}${suffix} (${rateStr})`;
+      }
+      return rateStr;
     }
-    return `${formatINR(p.total_price, true)}${p.transaction_type === 'Rent' ? '/mo' : ''}`;
+    if (breakdown.grandTotal !== null) {
+      return `${formatINR(breakdown.grandTotal, true)}${suffix}`;
+    }
+    return `${formatINR(p.total_price, true)}${suffix}`;
   };
 
   const formatUnitSummary = (pr: PropertyRecord) => {

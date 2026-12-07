@@ -14,6 +14,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, formatAmountInWords, formatINR } from '../lib/api.ts';
 import {
   PROPERTY_AVAILABILITY_STATUSES,
+  computePropertyPricingBreakdown,
+  normalizeInventorySizeType,
   type InventoryImageRecord,
   type MasterItem,
   type ProjectRecord,
@@ -141,6 +143,8 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
   const showCommercialLayout =
     property.property_subtype === 'Offices' || property.property_subtype === 'Corporate Houses';
   const oppositeTx = property.transaction_type === 'Sale' ? 'Rent' : 'Sale';
+  const pricingBreakdown = computePropertyPricingBreakdown(property);
+  const priceRateSizeBasis = normalizeInventorySizeType(property.price_rate_size_type) || 'Super Built-Up';
 
   return (
     <div className="space-y-5">
@@ -294,22 +298,34 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
           <div className="rounded-xl border border-[#C99B56]/40 bg-[#FBF6EE] px-4 py-3 text-right dark:bg-[#2A2318]/60 dark:border-[#C99B56]/30">
             <div className="text-[10px] uppercase tracking-wider font-semibold text-[#737373]">
               {property.transaction_type === 'Rent'
-                ? property.pricing_basis === 'per_area'
-                  ? 'Rent Rate'
-                  : 'Monthly Rent'
-                : property.pricing_basis === 'per_area'
-                ? 'Asking Sale Rate'
-                : 'Asking Sale Price'}
+                ? pricingBreakdown.grandTotal !== null
+                  ? 'Total Monthly Rent'
+                  : 'Rent Rate'
+                : pricingBreakdown.grandTotal !== null
+                ? 'Total Asking Price'
+                : 'Asking Sale Rate'}
             </div>
             <div className="mt-0.5 text-lg font-bold font-mono-tabular text-[#16273A] dark:text-white">
-              {property.pricing_basis === 'per_area'
+              {pricingBreakdown.grandTotal !== null
+                ? formatINR(pricingBreakdown.grandTotal)
+                : property.pricing_basis === 'per_area'
                 ? `${formatINR(property.price_rate)} ${property.price_rate_uom || ''}`
                 : formatINR(property.total_price)}
             </div>
-            {property.pricing_basis === 'total_price' && property.total_price && (
+            {pricingBreakdown.grandTotal !== null && (
               <div className="text-[11px] font-semibold text-[#C99B56]">
-                ₹{formatAmountInWords(property.total_price)}
+                ₹{formatAmountInWords(pricingBreakdown.grandTotal)}
                 {property.transaction_type === 'Rent' ? ' / month' : ''}
+              </div>
+            )}
+            {property.pricing_basis === 'per_area' && property.price_rate && (
+              <div className="mt-0.5 text-[10px] text-[#525252] dark:text-[#A3A3A3]">
+                {formatINR(property.price_rate)} {property.price_rate_uom || ''} ({priceRateSizeBasis})
+              </div>
+            )}
+            {pricingBreakdown.otherChargesTotal > 0 && (
+              <div className="text-[10px] text-[#525252] dark:text-[#A3A3A3]">
+                Incl. Other Charges: +{formatINR(pricingBreakdown.otherChargesTotal)}
               </div>
             )}
           </div>
@@ -358,7 +374,7 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
 
             {property.super_built_up_area !== null && (
               <div>
-                <div className="text-[11px] text-[#737373]">Super Built-up Area</div>
+                <div className="text-[11px] text-[#737373]">Super Built-Up Area</div>
                 <div className="font-semibold font-mono-tabular">
                   {property.super_built_up_area.toLocaleString('en-IN')} {property.super_built_up_area_uom}
                 </div>
@@ -462,6 +478,63 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
                     </div>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {property.other_charges && property.other_charges.length > 0 && (
+            <div className="rounded-2xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+              <div className="flex items-center justify-between">
+                <h2 className="text-sm font-bold text-[#16273A] dark:text-white">
+                  Other Charges ({property.other_charges.length})
+                </h2>
+                {pricingBreakdown.otherChargesTotal > 0 && (
+                  <span className="text-xs font-bold font-mono-tabular text-[#C99B56]">
+                    Total: {formatINR(pricingBreakdown.otherChargesTotal)}
+                  </span>
+                )}
+              </div>
+              <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                <table className="min-w-full text-xs">
+                  <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Charge</th>
+                      <th className="px-3 py-2 text-right">Rate</th>
+                      <th className="px-3 py-2 text-left">UOM / Basis</th>
+                      <th className="px-3 py-2 text-right">Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                    {pricingBreakdown.chargeItems.map((item, idx) => (
+                      <tr key={item.row.id || `${item.row.charge_type}-${idx}`}>
+                        <td className="px-3 py-2">
+                          <div className="font-medium text-[#16273A] dark:text-white">
+                            {item.row.charge_type}
+                          </div>
+                          {item.row.notes && (
+                            <div className="text-[10px] text-[#737373]">{item.row.notes}</div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-tabular">
+                          {item.row.rate != null ? formatINR(item.row.rate) : '—'}
+                        </td>
+                        <td className="px-3 py-2 text-[#525252] dark:text-[#A3A3A3]">
+                          {item.row.uom}
+                          {item.row.size_type
+                            ? ` (${normalizeInventorySizeType(item.row.size_type) || item.row.size_type})`
+                            : ''}
+                        </td>
+                        <td className="px-3 py-2 text-right font-mono-tabular font-semibold">
+                          {item.amount != null
+                            ? formatINR(item.amount)
+                            : item.missingAreaType
+                            ? `Needs ${item.missingAreaType}`
+                            : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           )}

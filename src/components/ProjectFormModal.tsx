@@ -321,7 +321,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     initialProject?.max_construction_area != null ? String(initialProject.max_construction_area) : ''
   );
   const [constructionSizeType, setConstructionSizeType] = useState<InventorySizeType>(
-    initialProject?.construction_size_type || 'Super Buildup'
+    initialProject?.construction_size_type || 'Super Built-Up'
   );
   const [constructionAreaUom, setConstructionAreaUom] = useState<InventoryAreaUom>(
     initialProject?.construction_area_uom || 'Sq. Ft.'
@@ -1866,7 +1866,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             terrace_area: null,
                             terrace_uom: null,
                             size: 0,
-                            size_type: 'Super Buildup',
+                            size_type: 'Super Built-Up',
                             uom: 'Sq. Ft.',
                           },
                         ])
@@ -1888,7 +1888,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             <th className="px-3 py-2 text-left">BHK *</th>
                             <th className="px-3 py-2 text-left">Unit Type *</th>
                             <th className="px-3 py-2 text-left">Exact Size *</th>
-                            <th className="px-3 py-2 text-left">Carpet / Super Buildup *</th>
+                            <th className="px-3 py-2 text-left">Carpet / Super Built-Up *</th>
                             <th className="px-3 py-2 text-left">UOM *</th>
                             <th className="px-2 py-2" />
                           </tr>
@@ -2062,7 +2062,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               </td>
                               <td className="p-2">
                                 <select
-                                  value={row.size_type || 'Super Buildup'}
+                                  value={row.size_type || 'Super Built-Up'}
                                   onChange={(e) =>
                                     setApartmentConfigs((prev) =>
                                       prev.map((r, i) =>
@@ -2140,7 +2140,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               block: 'A',
                               floor: 'Ground Floor',
                               size: 0,
-                              size_type: 'Super Buildup',
+                              size_type: 'Super Built-Up',
                               uom: 'Sq. Ft.',
                             },
                           ])
@@ -2161,7 +2161,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               <th className="px-3 py-2 text-left">Block *</th>
                               <th className="px-3 py-2 text-left">Floor *</th>
                               <th className="px-3 py-2 text-left">Exact Size *</th>
-                              <th className="px-3 py-2 text-left">Carpet / Super Buildup *</th>
+                              <th className="px-3 py-2 text-left">Carpet / Super Built-Up *</th>
                               <th className="px-3 py-2 text-left">UOM *</th>
                               <th className="px-2 py-2" />
                             </tr>
@@ -2218,7 +2218,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                 </td>
                                 <td className="p-2">
                                   <select
-                                    value={row.size_type || 'Super Buildup'}
+                                    value={row.size_type || 'Super Built-Up'}
                                     onChange={(e) =>
                                       setShowroomConfigs((prev) =>
                                         prev.map((r, i) =>
@@ -2372,7 +2372,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                         />
                       </div>
                       <div>
-                        <label className={labelCls}>Carpet / Super Buildup</label>
+                        <label className={labelCls}>Carpet / Super Built-Up</label>
                         <select
                           value={constructionSizeType}
                           onChange={(e) => setConstructionSizeType(e.target.value as InventorySizeType)}
@@ -2457,7 +2457,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                           floor_to: '10th Floor',
                           min_size: null,
                           max_size: null,
-                          size_type: 'Super Buildup',
+                          size_type: 'Super Built-Up',
                           uom: 'Sq. Ft.',
                         },
                       ])
@@ -2482,7 +2482,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                           <th className="px-3 py-2 text-left min-w-[130px]">Floor Range To *</th>
                           <th className="px-3 py-2 text-left min-w-[100px]">Min Size</th>
                           <th className="px-3 py-2 text-left min-w-[100px]">Max Size</th>
-                          <th className="px-3 py-2 text-left min-w-[140px]">Carpet / Super Buildup</th>
+                          <th className="px-3 py-2 text-left min-w-[140px]">Carpet / Super Built-Up</th>
                           <th className="px-3 py-2 text-left min-w-[105px]">Size UOM</th>
                           <th className="px-2 py-2" />
                         </tr>
@@ -2581,7 +2581,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               </td>
                               <td className="p-2">
                                 <select
-                                  value={row.size_type || 'Super Buildup'}
+                                  value={row.size_type || 'Super Built-Up'}
                                   onChange={(e) =>
                                     setCommercialConfigs((prev) =>
                                       prev.map((r, i) =>
@@ -2699,7 +2699,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                           '10th Floor',
                         min_size: seed?.min_size ?? null,
                         max_size: seed?.max_size ?? null,
-                        size_type: seed?.size_type || 'Super Buildup',
+                        size_type: seed?.size_type || 'Super Built-Up',
                         uom: seed?.uom || 'Sq. Ft.',
                         rate: null,
                         rate_uom: 'Per Sq. Ft.',
@@ -2764,7 +2764,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                         config_id: r.config_id || apartmentConfigs[0]?.id || null,
                                         bhk: r.bhk || apartmentConfigs[0]?.bhk || bhkOptions[0]?.name || '3 BHK',
                                         configured_size: r.configured_size ?? apartmentConfigs[0]?.size ?? null,
-                                        size_type: r.size_type || apartmentConfigs[0]?.size_type || 'Super Buildup',
+                                        size_type: r.size_type || apartmentConfigs[0]?.size_type || 'Super Built-Up',
                                         size_uom: r.size_uom || apartmentConfigs[0]?.uom || 'Sq. Ft.',
                                         unit_price_type: r.unit_price_type || 'Basic Price',
                                       }
@@ -2893,7 +2893,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                               config_id: cfg ? cfg.id : null,
                                               bhk: cfg ? cfg.bhk : r.bhk,
                                               configured_size: cfg ? cfg.size : r.configured_size,
-                                              size_type: cfg ? cfg.size_type || 'Super Buildup' : r.size_type,
+                                              size_type: cfg ? cfg.size_type || 'Super Built-Up' : r.size_type,
                                               size_uom: cfg ? cfg.uom : r.size_uom,
                                             }
                                           : r
@@ -2974,7 +2974,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                   className={`${inputCls} flex-1 min-w-0`}
                                 />
                                 <select
-                                  value={row.size_type || 'Super Buildup'}
+                                  value={row.size_type || 'Super Built-Up'}
                                   onChange={(e) =>
                                     setResidentialPricing((prev) =>
                                       prev.map((r, i) =>
@@ -3085,7 +3085,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                       <th className="px-3 py-2 text-left min-w-[125px]">Floor To *</th>
                       <th className="px-3 py-2 text-left min-w-[95px]">Min Size</th>
                       <th className="px-3 py-2 text-left min-w-[95px]">Max Size</th>
-                      <th className="px-3 py-2 text-left min-w-[135px]">Carpet / Super Buildup</th>
+                      <th className="px-3 py-2 text-left min-w-[135px]">Carpet / Super Built-Up</th>
                       <th className="px-3 py-2 text-left min-w-[100px]">Size UOM</th>
                       <th className="px-3 py-2 text-left min-w-[105px]">Rate (₹)</th>
                       <th className="px-3 py-2 text-left min-w-[120px]">Rate UOM</th>
@@ -3194,7 +3194,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                           </td>
                           <td className="p-2">
                             <select
-                              value={row.size_type || 'Super Buildup'}
+                              value={row.size_type || 'Super Built-Up'}
                               onChange={(e) =>
                                 setCommercialPricing((prev) =>
                                   prev.map((r, i) =>
@@ -3308,7 +3308,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                         charge_type: 'Other Charges',
                         rate: null,
                         uom: 'Per Sq. Ft.',
-                        size_type: 'Super Buildup',
+                        size_type: 'Super Built-Up',
                         notes: null,
                       },
                     ])
@@ -3330,7 +3330,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                         <th className="px-3 py-2 text-left min-w-[175px]">Type of Charges</th>
                         <th className="px-3 py-2 text-left min-w-[115px]">Rate (₹)</th>
                         <th className="px-3 py-2 text-left min-w-[130px]">UOM</th>
-                        <th className="px-3 py-2 text-left min-w-[140px]">Carpet / SBU</th>
+                        <th className="px-3 py-2 text-left min-w-[140px]">Carpet / Super Built-Up</th>
                         <th className="px-3 py-2 text-left min-w-[180px]">Notes</th>
                         <th className="px-2 py-2 w-10" />
                       </tr>

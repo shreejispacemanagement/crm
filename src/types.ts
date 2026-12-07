@@ -321,7 +321,7 @@ export const AREA_UNITS = ['Sq. Ft.', 'Sq. Yards (Vaar)', 'Sq. Mtr.'] as const;
 // ==================== PROJECT MASTER & PROPERTY MASTER (INVENTORY PART 1) ====================
 
 export type InventoryAreaUom = 'Sq. Ft.' | 'Sq. Meter' | 'Sq. Yard';
-export type InventorySizeType = 'Carpet' | 'Super Buildup';
+export type InventorySizeType = 'Carpet' | 'Super Built-Up';
 export type InventoryRateUom = 'Per Sq. Ft.' | 'Per Sq. Yard' | 'Per Sq. Meter';
 export type ProjectType = 'Residential' | 'Commercial';
 export type ProjectSubType =
@@ -342,7 +342,7 @@ export type BuildingAgeOption =
   | '20+ Years';
 
 export const INVENTORY_AREA_UOMS: InventoryAreaUom[] = ['Sq. Ft.', 'Sq. Meter', 'Sq. Yard'];
-export const INVENTORY_SIZE_TYPES: InventorySizeType[] = ['Super Buildup', 'Carpet'];
+export const INVENTORY_SIZE_TYPES: InventorySizeType[] = ['Super Built-Up', 'Carpet'];
 export const INVENTORY_RATE_UOMS: InventoryRateUom[] = ['Per Sq. Ft.', 'Per Sq. Yard', 'Per Sq. Meter'];
 
 export const PROJECT_SUBTYPES_BY_TYPE: Record<ProjectType, ProjectSubType[]> = {
@@ -712,7 +712,9 @@ export interface PropertyRecord {
   pricing_basis: PropertyPricingBasis;
   price_rate: number | null;
   price_rate_uom: InventoryRateUom | null;
+  price_rate_size_type: InventorySizeType | null;
   total_price: number | null;
+  other_charges: ProjectOtherChargeRow[];
   carpet_area: number | null;
   carpet_area_uom: InventoryAreaUom | null;
   built_up_area: number | null;
@@ -746,5 +748,126 @@ export interface PropertyRecord {
   deleted_by: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export function normalizeInventorySizeType(val: string | null | undefined): InventorySizeType | null {
+  if (!val) return null;
+  const s = String(val).trim();
+  if (s === 'Carpet') return 'Carpet';
+  if (s === 'Super Built-Up' || s === 'Super Built-up' || s === 'Super Buildup') return 'Super Built-Up';
+  return null;
+}
+
+export function isAreaBasedOtherChargeUom(uom: ProjectOtherChargeUom | InventoryRateUom | string): boolean {
+  return uom === 'Per Sq. Ft.' || uom === 'Per Sq. Yard' || uom === 'Per Sq. Meter';
+}
+
+export function calculateAreaRateAmount(
+  rate: number,
+  rateUom: ProjectOtherChargeUom | InventoryRateUom | string | null | undefined,
+  area: number | null | undefined,
+  areaUom: InventoryAreaUom | string | null | undefined
+): number | null {
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+  if (area == null || !Number.isFinite(area) || area <= 0) return null;
+  const rUom = rateUom || 'Per Sq. Ft.';
+  const aUom = areaUom || 'Sq. Ft.';
+  if (
+    (rUom === 'Per Sq. Ft.' && aUom === 'Sq. Ft.') ||
+    (rUom === 'Per Sq. Yard' && aUom === 'Sq. Yard') ||
+    (rUom === 'Per Sq. Meter' && aUom === 'Sq. Meter')
+  ) {
+    return Math.round(rate * area);
+  }
+  const ratePerSqFt =
+    rUom === 'Per Sq. Yard' ? rate / 9 : rUom === 'Per Sq. Meter' ? rate / 10.7639104 : rate;
+  const areaInSqFt =
+    aUom === 'Sq. Yard' ? area * 9 : aUom === 'Sq. Meter' ? area * 10.7639104 : area;
+  return Math.round(ratePerSqFt * areaInSqFt);
+}
+
+export interface PropertyPricingBreakdown {
+  basePrice: number | null;
+  missingBaseAreaType: InventorySizeType | null;
+  chargeItems: Array<{
+    row: ProjectOtherChargeRow;
+    amount: number | null;
+    missingAreaType: InventorySizeType | null;
+  }>;
+  otherChargesTotal: number;
+  hasUnresolvedAreaCharges: boolean;
+  grandTotal: number | null;
+}
+
+export function computePropertyPricingBreakdown(input: {
+  pricing_basis: PropertyPricingBasis;
+  price_rate: number | null;
+  price_rate_uom: InventoryRateUom | null;
+  price_rate_size_type?: InventorySizeType | string | null;
+  total_price: number | null;
+  super_built_up_area: number | null;
+  super_built_up_area_uom: InventoryAreaUom | null;
+  carpet_area: number | null;
+  carpet_area_uom: InventoryAreaUom | null;
+  other_charges?: ProjectOtherChargeRow[];
+}): PropertyPricingBreakdown {
+  let basePrice: number | null = null;
+  let missingBaseAreaType: InventorySizeType | null = null;
+
+  if (input.pricing_basis === 'per_area') {
+    const basisType: InventorySizeType =
+      normalizeInventorySizeType(input.price_rate_size_type) || 'Super Built-Up';
+    const areaVal = basisType === 'Carpet' ? input.carpet_area : input.super_built_up_area;
+    const areaUom = basisType === 'Carpet' ? input.carpet_area_uom : input.super_built_up_area_uom;
+    if (input.price_rate && input.price_rate > 0) {
+      const calc = calculateAreaRateAmount(input.price_rate, input.price_rate_uom, areaVal, areaUom);
+      if (calc !== null) {
+        basePrice = calc;
+      } else {
+        missingBaseAreaType = basisType;
+      }
+    }
+  } else {
+    basePrice = input.total_price && input.total_price > 0 ? input.total_price : null;
+  }
+
+  let otherChargesTotal = 0;
+  let hasUnresolvedAreaCharges = false;
+  const chargeItems = (input.other_charges || []).map((row) => {
+    if (row.rate === null || row.rate === undefined || !Number.isFinite(row.rate) || row.rate <= 0) {
+      return { row, amount: null, missingAreaType: null };
+    }
+    if (!isAreaBasedOtherChargeUom(row.uom)) {
+      const fixed = Math.round(row.rate);
+      otherChargesTotal += fixed;
+      return { row, amount: fixed, missingAreaType: null };
+    }
+    const basisType: InventorySizeType = normalizeInventorySizeType(row.size_type) || 'Super Built-Up';
+    const areaVal = basisType === 'Carpet' ? input.carpet_area : input.super_built_up_area;
+    const areaUom = basisType === 'Carpet' ? input.carpet_area_uom : input.super_built_up_area_uom;
+    const calc = calculateAreaRateAmount(row.rate, row.uom, areaVal, areaUom);
+    if (calc !== null) {
+      otherChargesTotal += calc;
+      return { row, amount: calc, missingAreaType: null };
+    }
+    hasUnresolvedAreaCharges = true;
+    return { row, amount: null, missingAreaType: basisType };
+  });
+
+  const grandTotal =
+    basePrice !== null
+      ? basePrice + otherChargesTotal
+      : otherChargesTotal > 0
+      ? otherChargesTotal
+      : null;
+
+  return {
+    basePrice,
+    missingBaseAreaType,
+    chargeItems,
+    otherChargesTotal,
+    hasUnresolvedAreaCharges,
+    grandTotal,
+  };
 }
 

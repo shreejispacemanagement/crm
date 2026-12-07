@@ -565,7 +565,7 @@ service cloud.firestore {
         && isOptionalString(data, 'plot_area_uom', 20)
         && isOptionalNumber(data, 'min_construction_area')
         && isOptionalNumber(data, 'max_construction_area')
-        && (!('construction_size_type' in data) || data.construction_size_type == null || data.construction_size_type in ['Carpet', 'Super Buildup'])
+        && (!('construction_size_type' in data) || data.construction_size_type == null || data.construction_size_type in ['Carpet', 'Super Built-Up', 'Super Buildup'])
         && isOptionalString(data, 'construction_area_uom', 20)
         && isOptionalString(data, 'bhk_range_min', 40)
         && isOptionalString(data, 'bhk_range_max', 40)
@@ -573,7 +573,7 @@ service cloud.firestore {
         && isOptionalString(data, 'commercial_floor_to', 40)
         && isOptionalNumber(data, 'commercial_min_size')
         && isOptionalNumber(data, 'commercial_max_size')
-        && (!('commercial_size_type' in data) || data.commercial_size_type == null || data.commercial_size_type in ['Carpet', 'Super Buildup'])
+        && (!('commercial_size_type' in data) || data.commercial_size_type == null || data.commercial_size_type in ['Carpet', 'Super Built-Up', 'Super Buildup'])
         && isOptionalString(data, 'commercial_size_uom', 20)
         && isOptionalMapList(data, 'residential_pricing', 0, 100)
         && isOptionalMapList(data, 'commercial_pricing', 0, 100)
@@ -603,8 +603,8 @@ service cloud.firestore {
           'id', 'property_code', 'project_id', 'project_code', 'project_name', 'project_type',
           'property_subtype', 'locality', 'transaction_type', 'availability_status', 'ownership_type', 'property_source',
           'block', 'floor', 'unit_number', 'bhk_config', 'configured_size_id', 'configured_size_label',
-          'configured_size_value', 'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom',
-          'total_price', 'carpet_area', 'carpet_area_uom', 'built_up_area', 'built_up_area_uom',
+          'configured_size_value', 'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom', 'price_rate_size_type',
+          'total_price', 'other_charges', 'carpet_area', 'carpet_area_uom', 'built_up_area', 'built_up_area_uom',
           'super_built_up_area', 'super_built_up_area_uom', 'plot_area', 'plot_area_uom',
           'construction_area', 'construction_area_uom', 'furnishing_status', 'parking_available',
           'covered_parking_count', 'open_parking_count', 'parking_remarks', 'director_cabins',
@@ -635,12 +635,14 @@ service cloud.firestore {
         && isOptionalString(data, 'configured_size_id', 128)
         && isOptionalString(data, 'configured_size_label', 160)
         && isOptionalNumber(data, 'configured_size_value')
-        && (!('configured_size_type' in data) || data.configured_size_type == null || data.configured_size_type in ['Carpet', 'Super Buildup'])
+        && (!('configured_size_type' in data) || data.configured_size_type == null || data.configured_size_type in ['Carpet', 'Super Built-Up', 'Super Buildup'])
         && isOptionalString(data, 'configured_size_uom', 20)
         && data.pricing_basis in ['per_area', 'total_price']
         && isOptionalNumber(data, 'price_rate')
         && isOptionalString(data, 'price_rate_uom', 30)
+        && (!('price_rate_size_type' in data) || data.price_rate_size_type == null || data.price_rate_size_type in ['Carpet', 'Super Built-Up', 'Super Buildup'])
         && isOptionalNumber(data, 'total_price')
+        && isOptionalMapList(data, 'other_charges', 0, 50)
         && isOptionalNumber(data, 'carpet_area')
         && isOptionalString(data, 'carpet_area_uom', 20)
         && isOptionalNumber(data, 'built_up_area')
@@ -1230,7 +1232,7 @@ service cloud.firestore {
               'project_id', 'project_code', 'project_name', 'project_type', 'property_subtype', 'locality',
               'transaction_type', 'availability_status', 'ownership_type', 'property_source', 'block', 'floor', 'unit_number',
               'bhk_config', 'configured_size_id', 'configured_size_label', 'configured_size_value',
-              'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom', 'total_price',
+              'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom', 'price_rate_size_type', 'total_price', 'other_charges',
               'carpet_area', 'carpet_area_uom', 'built_up_area', 'built_up_area_uom',
               'super_built_up_area', 'super_built_up_area_uom', 'plot_area', 'plot_area_uom',
               'construction_area', 'construction_area_uom', 'furnishing_status', 'parking_available',

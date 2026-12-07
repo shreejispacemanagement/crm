@@ -1,4 +1,4 @@
-import { doc, serverTimestamp, writeBatch } from 'firebase/firestore';
+import { doc, serverTimestamp, writeBatch } from 'firebase/firestore/lite';
 import { DEFAULT_TABLE_COLUMNS, type MasterCategory, type MasterItem } from '../types.ts';
 import { OperationType, db, handleFirestoreError } from './firebase.ts';
 

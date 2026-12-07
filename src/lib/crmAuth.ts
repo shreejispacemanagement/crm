@@ -10,7 +10,7 @@ import {
   setDoc,
   where,
   writeBatch,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import type { CompanySettings, UserProfile } from '../types.ts';
 import { OperationType, auth, db, googleProvider, handleFirestoreError, withFirestoreRetry } from './firebase.ts';
 

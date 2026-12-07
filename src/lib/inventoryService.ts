@@ -11,7 +11,7 @@ import {
   updateDoc,
   where,
   writeBatch,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import { sanitizeSafeHttpUrl } from './googleMapsLink.ts';
 import {
   APARTMENT_UNIT_TYPES,
@@ -30,8 +30,11 @@ import {
   PROPERTY_AVAILABILITY_STATUSES,
   PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
+  computePropertyPricingBreakdown,
   formatCommercialSubtypes,
   getFloorRangeList,
+  isAreaBasedOtherChargeUom,
+  normalizeInventorySizeType,
   parseCommercialSubtypes,
   parseFloorNumber,
   type ApartmentCategory,
@@ -110,8 +113,7 @@ function asAreaUomOrNull(val: unknown): InventoryAreaUom | null {
 
 function asSizeTypeOrNull(val: unknown): InventorySizeType | null {
   if (!val) return null;
-  const s = String(val).trim();
-  return INVENTORY_SIZE_TYPES.includes(s as InventorySizeType) ? (s as InventorySizeType) : null;
+  return normalizeInventorySizeType(String(val));
 }
 
 function asRateUomOrNull(val: unknown): InventoryRateUom | null {
@@ -249,7 +251,7 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
         floor_to: String(row.floor_to || row.floor_from || '10th Floor'),
         min_size: toFiniteNumberOrNull(row.min_size),
         max_size: toFiniteNumberOrNull(row.max_size),
-        size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
+        size_type: asSizeTypeOrNull(row.size_type) || 'Super Built-Up',
         uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
       }))
     : [];
@@ -270,7 +272,7 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
               floor_to: legacyCommercialFloorTo || legacyCommercialFloorFrom || '10th Floor',
               min_size: legacyCommercialMinSize,
               max_size: legacyCommercialMaxSize,
-              size_type: legacyCommercialSizeType || 'Super Buildup',
+              size_type: legacyCommercialSizeType || 'Super Built-Up',
               uom: legacyCommercialSizeUom || 'Sq. Ft.',
             },
           ]
@@ -322,7 +324,7 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
             terrace_area: terraceArea,
             terrace_uom: terraceUom,
             size: Number(row.size || 0),
-            size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
+            size_type: asSizeTypeOrNull(row.size_type) || 'Super Built-Up',
             uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
           };
         })
@@ -333,7 +335,7 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
           block: String(row.block || ''),
           floor: String(row.floor || ''),
           size: Number(row.size || 0),
-          size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
+          size_type: asSizeTypeOrNull(row.size_type) || 'Super Built-Up',
           uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
         }))
       : [],
@@ -368,7 +370,7 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
             floor_to: String(row.floor_to || row.floor_from || legacyFloor),
             min_size: toFiniteNumberOrNull(row.min_size),
             max_size: toFiniteNumberOrNull(row.max_size),
-            size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
+            size_type: asSizeTypeOrNull(row.size_type) || 'Super Built-Up',
             uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
             rate: toFiniteNumberOrNull(row.rate),
             rate_uom: asRateUomOrNull(row.rate_uom) || 'Per Sq. Ft.',
@@ -434,7 +436,23 @@ export function mapPropertyDoc(id: string, data: Record<string, unknown>): Prope
     pricing_basis: (data.pricing_basis === 'per_area' ? 'per_area' : 'total_price') as PropertyPricingBasis,
     price_rate: toFiniteNumberOrNull(data.price_rate),
     price_rate_uom: asRateUomOrNull(data.price_rate_uom),
+    price_rate_size_type: asSizeTypeOrNull(data.price_rate_size_type) || (data.pricing_basis === 'per_area' ? 'Super Built-Up' : null),
     total_price: toFiniteNumberOrNull(data.total_price),
+    other_charges: Array.isArray(data.other_charges)
+      ? (data.other_charges as Record<string, unknown>[]).map((row) => {
+          const uom = asOtherChargeUomOrNull(row.uom) || 'Per Sq. Ft.';
+          return {
+            id: String(row.id || uidGen('poc')),
+            charge_type: asOtherChargeTypeOrNull(row.charge_type) || 'Other Charges',
+            rate: toFiniteNumberOrNull(row.rate),
+            uom,
+            size_type: isAreaBasedOtherChargeUom(uom)
+              ? asSizeTypeOrNull(row.size_type) || 'Super Built-Up'
+              : null,
+            notes: row.notes ? String(row.notes) : null,
+          };
+        })
+      : [],
     carpet_area: toFiniteNumberOrNull(data.carpet_area),
     carpet_area_uom: asAreaUomOrNull(data.carpet_area_uom),
     built_up_area: toFiniteNumberOrNull(data.built_up_area),
@@ -846,7 +864,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         let terraceArea: number | null = null;
         let terraceUom: InventoryAreaUom | null = null;
         const size = toFiniteNumberOrNull(r.size);
-        const sizeType = asSizeTypeOrNull(r.size_type) || 'Super Buildup';
+        const sizeType = asSizeTypeOrNull(r.size_type) || 'Super Built-Up';
         const uom = asAreaUomOrNull(r.uom) || 'Sq. Ft.';
         if (!block && !bhk && size === null) continue;
         if (!block || !bhk || size === null || size <= 0) {
@@ -888,7 +906,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         const block = String(r.block || '').trim().slice(0, 40);
         const floor = String(r.floor || '').trim().slice(0, 40);
         const size = toFiniteNumberOrNull(r.size);
-        const sizeType = asSizeTypeOrNull(r.size_type) || 'Super Buildup';
+        const sizeType = asSizeTypeOrNull(r.size_type) || 'Super Built-Up';
         const uom = asAreaUomOrNull(r.uom) || 'Sq. Ft.';
         if (!block && !floor && size === null) continue;
         if (!block || !floor || size === null || size <= 0) {
@@ -924,7 +942,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
       }
       constructionSizeType =
         minConstructionArea !== null || maxConstructionArea !== null
-          ? asSizeTypeOrNull(body.construction_size_type) || 'Super Buildup'
+          ? asSizeTypeOrNull(body.construction_size_type) || 'Super Built-Up'
           : asSizeTypeOrNull(body.construction_size_type);
       constructionAreaUom =
         minConstructionArea !== null || maxConstructionArea !== null
@@ -971,7 +989,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
           floor_to: floorTo,
           min_size: minS,
           max_size: maxS,
-          size_type: asSizeTypeOrNull(r.size_type) || 'Super Buildup',
+          size_type: asSizeTypeOrNull(r.size_type) || 'Super Built-Up',
           uom: asAreaUomOrNull(r.uom) || 'Sq. Ft.',
         });
       }
@@ -984,7 +1002,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
       const maxs = commercialConfigs.map((c) => c.max_size).filter((v): v is number => v !== null);
       commercialMinSize = mins.length > 0 ? Math.min(...mins) : null;
       commercialMaxSize = maxs.length > 0 ? Math.max(...maxs) : null;
-      commercialSizeType = commercialConfigs[0].size_type || 'Super Buildup';
+      commercialSizeType = commercialConfigs[0].size_type || 'Super Built-Up';
       commercialSizeUom = commercialConfigs[0].uom || 'Sq. Ft.';
     } else {
       commercialFloorFrom = body.commercial_floor_from ? String(body.commercial_floor_from).trim().slice(0, 40) : null;
@@ -996,7 +1014,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
       }
       commercialSizeType =
         commercialMinSize !== null || commercialMaxSize !== null
-          ? asSizeTypeOrNull(body.commercial_size_type) || 'Super Buildup'
+          ? asSizeTypeOrNull(body.commercial_size_type) || 'Super Built-Up'
           : null;
       commercialSizeUom =
         commercialMinSize !== null || commercialMaxSize !== null
@@ -1031,7 +1049,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
           config_id: r.config_id ? String(r.config_id).slice(0, 64) : null,
           bhk,
           configured_size: configuredSize,
-          size_type: configuredSize !== null ? sizeType || 'Super Buildup' : null,
+          size_type: configuredSize !== null ? sizeType || 'Super Built-Up' : null,
           size_uom: sizeUom,
           pricing_method: 'rate_based',
           regular_rate: reg,
@@ -1052,7 +1070,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
           config_id: r.config_id ? String(r.config_id).slice(0, 64) : null,
           bhk,
           configured_size: configuredSize,
-          size_type: sizeType || 'Super Buildup',
+          size_type: sizeType || 'Super Built-Up',
           size_uom: sizeUom || 'Sq. Ft.',
           pricing_method: 'unit_wise',
           regular_rate: null,
@@ -1098,7 +1116,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         floor_to: floorTo,
         min_size: minS,
         max_size: maxS,
-        size_type: asSizeTypeOrNull(r.size_type) || 'Super Buildup',
+        size_type: asSizeTypeOrNull(r.size_type) || 'Super Built-Up',
         uom: asAreaUomOrNull(r.uom) || 'Sq. Ft.',
         rate,
         rate_uom: asRateUomOrNull(r.rate_uom) || 'Per Sq. Ft.',
@@ -1248,7 +1266,7 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
     : null;
   const configuredSizeValue = toFiniteNumberOrNull(body.configured_size_value);
   const configuredSizeType =
-    configuredSizeValue !== null ? asSizeTypeOrNull(body.configured_size_type) || 'Super Buildup' : null;
+    configuredSizeValue !== null ? asSizeTypeOrNull(body.configured_size_type) || 'Super Built-Up' : null;
   const configuredSizeUom = configuredSizeValue !== null ? asAreaUomOrNull(body.configured_size_uom) || 'Sq. Ft.' : null;
 
   // Mandatory Pricing Basis (PRD Section 6.8)
@@ -1259,10 +1277,12 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
 
   let priceRate: number | null = null;
   let priceRateUom: InventoryRateUom | null = null;
+  let priceRateSizeType: InventorySizeType | null = null;
   let totalPrice: number | null = null;
   if (pricingBasis === 'per_area') {
     priceRate = toFiniteNumberOrNull(body.price_rate);
     priceRateUom = asRateUomOrNull(body.price_rate_uom) || 'Per Sq. Ft.';
+    priceRateSizeType = asSizeTypeOrNull(body.price_rate_size_type) || 'Super Built-Up';
     if (priceRate === null || priceRate <= 0) {
       throw new Error(`Enter a valid ${transactionType === 'Rent' ? 'Rent' : 'Sale'} rate (> 0) for Per-area pricing.`);
     }
@@ -1270,6 +1290,39 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
     totalPrice = toFiniteNumberOrNull(body.total_price);
     if (totalPrice === null || totalPrice <= 0) {
       throw new Error(`Enter a valid Total ${transactionType === 'Rent' ? 'Rent' : 'Asking'} Price (> 0).`);
+    }
+  }
+
+  // Optional Other Charges (fetched from Project or custom)
+  const propertyOtherCharges: ProjectOtherChargeRow[] = [];
+  if (Array.isArray(body.other_charges)) {
+    for (const raw of body.other_charges.slice(0, 50)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const r = raw as Record<string, unknown>;
+      const rawChargeType = r.charge_type ? String(r.charge_type).trim() : '';
+      const chargeType = asOtherChargeTypeOrNull(rawChargeType);
+      const rate = toFiniteNumberOrNull(r.rate);
+      const uom = asOtherChargeUomOrNull(r.uom) || 'Per Sq. Ft.';
+      const sizeType = isAreaBasedOtherChargeUom(uom)
+        ? asSizeTypeOrNull(r.size_type) || 'Super Built-Up'
+        : null;
+      const notes = r.notes ? String(r.notes).trim().slice(0, 300) : null;
+      if (rate === null && !notes && !rawChargeType) continue;
+      if (!chargeType) {
+        throw new Error(`Invalid Type of Charges "${rawChargeType}" in Other Charges.`);
+      }
+      if (rate !== null && rate < 0) {
+        throw new Error(`Rate cannot be negative for Other Charge "${chargeType}".`);
+      }
+      if (rate === null && !notes) continue;
+      propertyOtherCharges.push({
+        id: r.id ? String(r.id).slice(0, 64) : uidGen('poc'),
+        charge_type: chargeType,
+        rate,
+        uom,
+        size_type: sizeType,
+        notes,
+      });
     }
   }
 
@@ -1282,9 +1335,25 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
   const carpetAreaUom = carpetArea !== null ? asAreaUomOrNull(body.carpet_area_uom) || 'Sq. Ft.' : null;
   const builtUpArea = checkNonNegArea(toFiniteNumberOrNull(body.built_up_area), 'Built-up Area');
   const builtUpAreaUom = builtUpArea !== null ? asAreaUomOrNull(body.built_up_area_uom) || 'Sq. Ft.' : null;
-  const superBuiltUpArea = checkNonNegArea(toFiniteNumberOrNull(body.super_built_up_area), 'Super Built-up Area');
+  const superBuiltUpArea = checkNonNegArea(toFiniteNumberOrNull(body.super_built_up_area), 'Super Built-Up Area');
   const superBuiltUpAreaUom =
     superBuiltUpArea !== null ? asAreaUomOrNull(body.super_built_up_area_uom) || 'Sq. Ft.' : null;
+
+  if (pricingBasis === 'per_area') {
+    const breakdown = computePropertyPricingBreakdown({
+      pricing_basis: pricingBasis,
+      price_rate: priceRate,
+      price_rate_uom: priceRateUom,
+      price_rate_size_type: priceRateSizeType,
+      total_price: null,
+      super_built_up_area: superBuiltUpArea,
+      super_built_up_area_uom: superBuiltUpAreaUom,
+      carpet_area: carpetArea,
+      carpet_area_uom: carpetAreaUom,
+      other_charges: propertyOtherCharges,
+    });
+    totalPrice = breakdown.grandTotal;
+  }
   const plotArea = checkNonNegArea(toFiniteNumberOrNull(body.plot_area), 'Plot Area');
   const plotAreaUom = plotArea !== null ? asAreaUomOrNull(body.plot_area_uom) || 'Sq. Yard' : null;
   const constructionArea = checkNonNegArea(toFiniteNumberOrNull(body.construction_area), 'Construction Area');
@@ -1391,7 +1460,9 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
     pricing_basis: pricingBasis,
     price_rate: priceRate,
     price_rate_uom: priceRateUom,
+    price_rate_size_type: priceRateSizeType,
     total_price: totalPrice,
+    other_charges: propertyOtherCharges,
     carpet_area: carpetArea,
     carpet_area_uom: carpetAreaUom,
     built_up_area: builtUpArea,
@@ -1758,16 +1829,7 @@ function getPropertySizeEntries(p: PropertyRecord): Array<{ value: number; uom: 
 }
 
 function getPropertyEffectivePrice(p: PropertyRecord): number | null {
-  if (p.pricing_basis === 'total_price') {
-    return p.total_price && p.total_price > 0 ? p.total_price : null;
-  }
-  if (p.pricing_basis === 'per_area' && p.price_rate && p.price_rate > 0) {
-    const primarySize = getPropertySizeEntries(p)[0];
-    if (!primarySize) return null;
-    const est = rateToPerSqFt(p.price_rate, p.price_rate_uom) * areaToSqFt(primarySize.value, primarySize.uom);
-    return est > 0 ? est : null;
-  }
-  return null;
+  return computePropertyPricingBreakdown(p).grandTotal;
 }
 
 function projectMatchesBhk(p: ProjectRecord, linkedProps: PropertyRecord[], bhk: string): boolean {

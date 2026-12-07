@@ -2,10 +2,9 @@ import { initializeApp } from 'firebase/app';
 import { GoogleAuthProvider, getAuth } from 'firebase/auth';
 import {
   doc,
-  enableNetwork,
-  getDocFromServer,
+  getDoc,
   getFirestore,
-} from 'firebase/firestore';
+} from 'firebase/firestore/lite';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
@@ -59,6 +58,7 @@ export function isTransientFirestoreOfflineError(error: unknown): boolean {
     code === 'deadline-exceeded' ||
     msg.includes('client is offline') ||
     msg.includes('failed to get document') ||
+    msg.includes('failed to fetch') ||
     msg.includes('unavailable') ||
     msg.includes('network')
   );
@@ -67,11 +67,6 @@ export function isTransientFirestoreOfflineError(error: unknown): boolean {
 export async function ensureFirestoreOnline(): Promise<void> {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     throw new Error('No internet connection detected. Please check your connection and try again.');
-  }
-  try {
-    await enableNetwork(db);
-  } catch {
-    // ignore if already enabled
   }
 }
 
@@ -87,11 +82,6 @@ export async function withFirestoreRetry<T>(fn: () => Promise<T>, maxAttempts = 
       }
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         throw new Error('No internet connection detected. Please check your connection and try again.');
-      }
-      try {
-        await enableNetwork(db);
-      } catch {
-        // ignore
       }
       await new Promise((resolve) => setTimeout(resolve, attempt * 350));
     }
@@ -123,7 +113,7 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 
 async function testConnection(): Promise<void> {
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    await getDoc(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('Please check your Firebase configuration.');

@@ -26,6 +26,7 @@ import { apiFetch, formatAmountInWords, formatDateOnly, formatINR } from '../lib
 import { fetchProjectPdfBlob, formatPdfFileSize } from '../lib/inventoryService.ts';
 import {
   PROJECT_IMAGE_CATEGORIES,
+  computePropertyPricingBreakdown,
   type InventoryImageRecord,
   type MasterItem,
   type ProjectDocType,
@@ -208,10 +209,15 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   }
 
   const formatPropertyPrice = (p: PropertyRecord) => {
+    const breakdown = computePropertyPricingBreakdown(p);
     if (p.pricing_basis === 'per_area') {
-      return `${formatINR(p.price_rate)} / ${p.price_rate_uom?.replace(/^Per\s+/i, '') || 'Sq. Ft.'}`;
+      const rateStr = `${formatINR(p.price_rate)} / ${p.price_rate_uom?.replace(/^Per\s+/i, '') || 'Sq. Ft.'}`;
+      if (breakdown.grandTotal !== null) {
+        return `${formatINR(breakdown.grandTotal, true)} (${rateStr})`;
+      }
+      return rateStr;
     }
-    return formatINR(p.total_price, true);
+    return formatINR(breakdown.grandTotal ?? p.total_price, true);
   };
 
   const handleCopySummary = async () => {
@@ -841,7 +847,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                             ? `${cfg.min_size ?? '—'} – ${cfg.max_size ?? '—'}`
                             : '—'}
                         </td>
-                        <td className="px-3 py-2">{cfg.size_type || 'Super Buildup'}</td>
+                        <td className="px-3 py-2">{cfg.size_type || 'Super Built-Up'}</td>
                         <td className="px-3 py-2">{cfg.uom || 'Sq. Ft.'}</td>
                       </tr>
                     ))}
@@ -1047,7 +1053,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                           <th className="px-3 py-2 text-left">Type of Charges</th>
                           <th className="px-3 py-2 text-right">Rate</th>
                           <th className="px-3 py-2 text-left">UOM</th>
-                          <th className="px-3 py-2 text-left">Carpet / SBU</th>
+                          <th className="px-3 py-2 text-left">Carpet / Super Built-Up</th>
                           <th className="px-3 py-2 text-left">Notes</th>
                         </tr>
                       </thead>
