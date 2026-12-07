@@ -69,6 +69,17 @@ export function buildDefaultMasterItems(): SeedMasterDef[] {
     'Excel/CSV Import',
   ].forEach((n, i) => push('lead_source', i + 1, n));
 
+  [
+    'Personal',
+    'Techno',
+    'Kaizen',
+    'ProBroker',
+    'Website',
+    'Facebook',
+    'Instagram',
+    'Whatsapp',
+  ].forEach((n, i) => push('property_source', i + 1, n));
+
   push('property_type', 1, 'Residential');
   push('property_type', 2, 'Commercial');
 
@@ -415,6 +426,40 @@ export async function ensureAdditionalSubtypesSeeded(existingMasters: MasterItem
         m.category === 'property_subtype' &&
         !existingIds.has(m.id) &&
         !existingSubtypeNames.has(m.name.trim().toLowerCase())
+    )
+    .map((m) => {
+      nextOrder += 1;
+      return { ...m, sort_order: nextOrder };
+    });
+
+  if (missing.length === 0) return 0;
+
+  try {
+    await commitMasterItemsChunked(missing);
+    return missing.length;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'masters');
+  }
+}
+
+export async function ensurePropertySourcesSeeded(existingMasters: MasterItem[]): Promise<number> {
+  const existingIds = new Set(existingMasters.map((m) => m.id));
+  const existingNames = new Set(
+    existingMasters
+      .filter((m) => m.category === 'property_source')
+      .map((m) => m.name.trim().toLowerCase())
+  );
+
+  let nextOrder = existingMasters
+    .filter((m) => m.category === 'property_source')
+    .reduce((mx, m) => Math.max(mx, m.sort_order), 0);
+
+  const missing = buildDefaultMasterItems()
+    .filter(
+      (m) =>
+        m.category === 'property_source' &&
+        !existingIds.has(m.id) &&
+        !existingNames.has(m.name.trim().toLowerCase())
     )
     .map((m) => {
       nextOrder += 1;

@@ -17,6 +17,7 @@ export type DatePreset =
 
 export type MasterCategory =
   | 'lead_source'
+  | 'property_source'
   | 'lead_stage'
   | 'property_type'
   | 'property_subtype'

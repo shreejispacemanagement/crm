@@ -341,7 +341,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
 
   const propertySourceOptions = useMemo(() => {
     const active = masters
-      .filter((m) => m.category === 'lead_source' && m.is_active === 1)
+      .filter((m) => m.category === 'property_source' && m.is_active === 1)
       .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
       .map((m) => m.name);
     if (seed?.property_source && !active.includes(seed.property_source)) {

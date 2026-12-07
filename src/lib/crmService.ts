@@ -33,6 +33,7 @@ import {
   ensureAdditionalLocalitiesSeeded,
   ensureAdditionalSubtypesSeeded,
   ensureDefaultMastersSeeded,
+  ensurePropertySourcesSeeded,
 } from './crmSeed.ts';
 import {
   IMPORT_TEMPLATE_HEADERS,
@@ -48,7 +49,7 @@ import {
   handleFirestoreError,
   withFirestoreRetry,
 } from './firebase.ts';
-import { fetchActiveProjects, handleInventoryRequest } from './inventoryService.ts';
+import { fetchActiveProjects, fetchActiveProperties, handleInventoryRequest } from './inventoryService.ts';
 
 let uidCounter = 0;
 function uidGen(prefix: string): string {
@@ -321,6 +322,7 @@ export async function fetchWorkspaceSettings(): Promise<CompanySettings> {
 
 const MASTER_CATEGORY_LIST = [
   'lead_source',
+  'property_source',
   'lead_stage',
   'property_type',
   'property_subtype',
@@ -1714,6 +1716,7 @@ export async function dispatchCrmRequest<T = unknown>(
       if (typeof window !== 'undefined') {
         window.localStorage.setItem('ssm_ahm_localities_synced_v2', '1');
         window.localStorage.setItem('ssm_res_plot_subtype_synced_v1', '1');
+        window.localStorage.setItem('ssm_property_source_seeded_v1', '1');
       }
       masters = await fetchMasters();
     } else if (user.role === 'super_admin' && typeof window !== 'undefined') {
@@ -1747,6 +1750,21 @@ export async function dispatchCrmRequest<T = unknown>(
           masters = await fetchMasters();
         }
       }
+      if (window.localStorage.getItem('ssm_property_source_seeded_v1') !== '1') {
+        const addedPropertySources = await ensurePropertySourcesSeeded(masters);
+        window.localStorage.setItem('ssm_property_source_seeded_v1', '1');
+        if (addedPropertySources > 0) {
+          await writeAudit({
+            entityType: 'master',
+            entityId: 'property_source_seed_v1',
+            actionType: 'Created',
+            fieldName: 'property_source',
+            newValue: `Added ${addedPropertySources} Property Source values`,
+            user,
+          });
+          masters = await fetchMasters();
+        }
+      }
     }
     return { masters } as T;
   }
@@ -1755,6 +1773,9 @@ export async function dispatchCrmRequest<T = unknown>(
     if (user.role !== 'super_admin') throw new Error('Super Admin required.');
     const existing = await fetchMasters();
     const added = await ensureDefaultMastersSeeded(existing);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('ssm_property_source_seeded_v1', '1');
+    }
     if (added > 0) {
       await writeAudit({
         entityType: 'master',
@@ -1820,16 +1841,16 @@ export async function dispatchCrmRequest<T = unknown>(
       const leads = await fetchAuthorizedLeads(user, { deleted: true });
       const inUse = leads.some(
         (l) =>
-          l.stage === existing.name ||
-          l.lead_source === existing.name ||
-          l.property_type === existing.name ||
-          l.property_subtype === existing.name ||
-          l.transaction_type === existing.name ||
-          l.bhk_config === existing.name ||
-          l.furnishing_type === existing.name ||
-          l.possession_pref === existing.name ||
-          l.dead_reason === existing.name ||
-          l.localities.includes(existing.name)
+          (existing.category === 'lead_stage' && l.stage === existing.name) ||
+          (existing.category === 'lead_source' && l.lead_source === existing.name) ||
+          (existing.category === 'property_type' && l.property_type === existing.name) ||
+          (existing.category === 'property_subtype' && l.property_subtype === existing.name) ||
+          (existing.category === 'transaction_type' && l.transaction_type === existing.name) ||
+          (existing.category === 'bhk_config' && l.bhk_config === existing.name) ||
+          (existing.category === 'furnishing_type' && l.furnishing_type === existing.name) ||
+          (existing.category === 'possession_pref' && l.possession_pref === existing.name) ||
+          (existing.category === 'dead_reason' && l.dead_reason === existing.name) ||
+          (existing.category === 'locality' && l.localities.includes(existing.name))
       );
       if (inUse) {
         throw new Error('This master value is already used by existing leads. Deactivate it instead of deleting.');
@@ -1838,6 +1859,12 @@ export async function dispatchCrmRequest<T = unknown>(
         const activeProjects = await fetchActiveProjects();
         if (activeProjects.some((p) => p.locality === existing.name)) {
           throw new Error('This locality is used by existing projects. Deactivate it instead of deleting.');
+        }
+      }
+      if (existing.category === 'property_source') {
+        const activeProperties = await fetchActiveProperties();
+        if (activeProperties.some((p) => p.property_source === existing.name)) {
+          throw new Error('This property source is used by existing properties. Deactivate it instead of deleting.');
         }
       }
       try {

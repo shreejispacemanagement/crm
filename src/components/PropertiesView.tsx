@@ -113,7 +113,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
   const sourceOptions = useMemo(
     () =>
       masters
-        .filter((m) => m.category === 'lead_source' && m.is_active === 1)
+        .filter((m) => m.category === 'property_source' && m.is_active === 1)
         .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
     [masters]
   );

@@ -15,6 +15,7 @@ import type {
 const MASTER_CATEGORIES: Array<{ key: MasterCategory; label: string; hasParent?: boolean }> = [
   { key: 'lead_stage', label: 'Lead Stages' },
   { key: 'lead_source', label: 'Lead Sources' },
+  { key: 'property_source', label: 'Property Sources' },
   { key: 'locality', label: 'Ahmedabad Localities' },
   { key: 'property_type', label: 'Property Types' },
   { key: 'property_subtype', label: 'Property Subtypes', hasParent: true },

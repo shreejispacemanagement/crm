@@ -186,7 +186,7 @@ service cloud.firestore {
       return data.keys().hasAll(['id', 'category', 'name', 'sort_order', 'is_active', 'is_terminal', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['id', 'category', 'name', 'parent_value', 'sort_order', 'is_active', 'is_terminal', 'terminal_outcome', 'system_key', 'createdAt', 'updatedAt'])
         && data.id == masterId
-        && data.category in ['lead_source', 'lead_stage', 'property_type', 'property_subtype', 'transaction_type', 'locality', 'bhk_config', 'dead_reason', 'furnishing_type', 'possession_pref']
+        && data.category in ['lead_source', 'property_source', 'lead_stage', 'property_type', 'property_subtype', 'transaction_type', 'locality', 'bhk_config', 'dead_reason', 'furnishing_type', 'possession_pref']
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && isOptionalString(data, 'parent_value', 120)
         && data.sort_order is number
@@ -868,7 +868,7 @@ service cloud.firestore {
         || (
           isActiveUser()
           && resource.data.category in [
-            'lead_source', 'lead_stage', 'property_type', 'property_subtype', 'transaction_type',
+            'lead_source', 'property_source', 'lead_stage', 'property_type', 'property_subtype', 'transaction_type',
             'locality', 'bhk_config', 'dead_reason', 'furnishing_type', 'possession_pref'
           ]
         );
