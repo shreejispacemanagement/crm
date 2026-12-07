@@ -70,6 +70,8 @@ type NavSection =
 
 const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000;
 
+const APP_VERSION = '1.2.0-20261207';
+
 export default function App() {
   const [bootLoading, setBootLoading] = useState(true);
   const [bootstrapFirebaseUser, setBootstrapFirebaseUser] = useState<User | null>(null);
@@ -103,6 +105,31 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [refreshSignal, setRefreshSignal] = useState(0);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+
+  // Check and purge stale localStorage on version bump
+  useEffect(() => {
+    try {
+      const storedVersion = window.localStorage.getItem('ssm_app_version');
+      if (storedVersion !== APP_VERSION) {
+        // Clear stale local settings or preferences that might conflict with schema updates
+        const keysToKeep = ['firebase:authUser:'];
+        const savedKeys: Record<string, string> = {};
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const key = window.localStorage.key(i);
+          if (key && keysToKeep.some((prefix) => key.startsWith(prefix))) {
+            savedKeys[key] = window.localStorage.getItem(key) || '';
+          }
+        }
+        window.localStorage.clear();
+        for (const [k, v] of Object.entries(savedKeys)) {
+          window.localStorage.setItem(k, v);
+        }
+        window.localStorage.setItem('ssm_app_version', APP_VERSION);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const inactivityTimerRef = useRef<number | null>(null);
   const activeUserRef = useRef<UserProfile | null>(null);

@@ -1272,6 +1272,35 @@ export const ProfileSettingsView: React.FC<{
               </div>
             </div>
           )}
+
+          {/* Reset App Cache & Cookies Card */}
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 space-y-3 dark:border-[#1E3349] dark:bg-[#121E2C]">
+            <h2 className="text-sm font-semibold text-[#16273A] dark:text-white">App Cache &amp; Storage Reset</h2>
+            <p className="text-xs text-[#737373] dark:text-[#A3A3A3]">
+              If you have recently updated the app or production and are seeing cached UI issues, click below to clear local storage, caches, and sign in fresh.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  window.localStorage.clear();
+                  window.sessionStorage.clear();
+                  if ('caches' in window) {
+                    caches.keys().then((names) => {
+                      names.forEach((name) => caches.delete(name));
+                    });
+                  }
+                } catch {
+                  // ignore
+                }
+                window.location.reload();
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:bg-amber-950/35 dark:text-amber-200 dark:border-amber-500/50"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+              Clear App Cache &amp; Reload
+            </button>
+          </div>
         </div>
       </div>
     </div>
