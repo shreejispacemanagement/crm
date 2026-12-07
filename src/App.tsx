@@ -726,6 +726,8 @@ export default function App() {
               }}
               onSettingsUpdated={setSettings}
               onOpenLead={openLead}
+              onOpenProperty={openProperty}
+              onOpenProject={openProject}
               onCreateLead={() => setShowCreateLead(true)}
               onWorkspaceRefresh={() => {
                 loadWorkspaceMeta();
@@ -756,6 +758,8 @@ export default function App() {
                 setActiveNav(leadReturnNav);
               }}
               onOpenLead={openLead}
+              onOpenProperty={openProperty}
+              onOpenProject={openProject}
               onMutated={() => {
                 setRefreshSignal((s) => s + 1);
                 loadWorkspaceMeta();

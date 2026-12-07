@@ -50,6 +50,14 @@ import {
   withFirestoreRetry,
 } from './firebase.ts';
 import { fetchActiveProjects, fetchActiveProperties, handleInventoryRequest } from './inventoryService.ts';
+import {
+  evaluateLeadMatches,
+  fetchLeadShortlist,
+  removeLeadShortlistItem,
+  reorderLeadShortlist,
+  updateLeadShortlistNote,
+  upsertLeadShortlistItem,
+} from './matchmakingService.ts';
 
 let uidCounter = 0;
 function uidGen(prefix: string): string {
@@ -2520,7 +2528,7 @@ export async function dispatchCrmRequest<T = unknown>(
         if (!snap.exists()) throw new Error('Lead not found.');
         const lead = mapLeadDoc(snap.id, snap.data() as Record<string, unknown>);
 
-        const [actsSnap, commsSnap, tlSnap, auditSnap, duplicates] = await Promise.all([
+        const [actsSnap, commsSnap, tlSnap, auditSnap, duplicates, shortlist] = await Promise.all([
           getDocs(
             user.role === 'super_admin'
               ? query(collection(db, 'activities'), where('lead_id', '==', leadId))
@@ -2543,6 +2551,7 @@ export async function dispatchCrmRequest<T = unknown>(
                 )
           ),
           checkMobileDuplicates(lead.mobile, leadId),
+          fetchLeadShortlist(leadId).catch(() => []),
         ]);
 
         const activities = actsSnap.docs
@@ -2602,7 +2611,7 @@ export async function dispatchCrmRequest<T = unknown>(
           })
           .sort((a, b) => b.created_at.localeCompare(a.created_at));
 
-        return { lead, activities, communications, timeline, auditLogs, duplicates } as T;
+        return { lead, activities, communications, timeline, auditLogs, duplicates, shortlist } as T;
       } catch (error) {
         handleFirestoreError(error, OperationType.GET, `leads/${leadId}`);
       }
@@ -3372,6 +3381,158 @@ export async function dispatchCrmRequest<T = unknown>(
         user,
       });
       return { id: commId } as T;
+    }
+
+    // GET /api/leads/:id/matches
+    if (subAction === 'matches' && method === 'GET') {
+      const snap = await withFirestoreRetry(() => getDoc(doc(db, 'leads', leadId)));
+      if (!snap.exists()) throw new Error('Lead not found.');
+      const lead = mapLeadDoc(snap.id, snap.data() as Record<string, unknown>);
+      if (
+        user.role !== 'super_admin' &&
+        (lead.is_deleted === 1 ||
+          (lead.assigned_to !== user.id &&
+            lead.assigned_to_uid !== user.uid &&
+            lead.assigned_to_email?.toLowerCase() !== user.email.toLowerCase()))
+      ) {
+        throw new Error('Not authorized to run matchmaking for this lead.');
+      }
+
+      const rawTol = params.get('tolerancePct');
+      const tolerancePct = rawTol !== null && rawTol !== '' && Number.isFinite(Number(rawTol)) ? Number(rawTol) : 15;
+      const strictLocality = params.get('strictLocality') !== 'false';
+      const includeOnHold = params.get('includeOnHold') === 'true';
+      const includeNearMatches = params.get('includeNearMatches') !== 'false';
+
+      const [projects, properties, shortlist] = await Promise.all([
+        fetchActiveProjects(),
+        fetchActiveProperties(),
+        fetchLeadShortlist(leadId).catch(() => []),
+      ]);
+
+      const matches = evaluateLeadMatches(lead, projects, properties, {
+        tolerancePct,
+        strictLocality,
+        includeOnHold,
+        includeNearMatches,
+      });
+
+      return { lead, matches, shortlist } as T;
+    }
+
+    // GET / POST / PATCH / DELETE /api/leads/:id/shortlist
+    if (subAction === 'shortlist') {
+      const itemId = parts[5];
+      const snap = await withFirestoreRetry(() => getDoc(doc(db, 'leads', leadId)));
+      if (!snap.exists()) throw new Error('Lead not found.');
+      const lead = mapLeadDoc(snap.id, snap.data() as Record<string, unknown>);
+      if (
+        user.role !== 'super_admin' &&
+        (lead.is_deleted === 1 ||
+          (lead.assigned_to !== user.id &&
+            lead.assigned_to_uid !== user.uid &&
+            lead.assigned_to_email?.toLowerCase() !== user.email.toLowerCase()))
+      ) {
+        throw new Error('Not authorized to manage shortlist for this lead.');
+      }
+
+      if (method === 'GET') {
+        const shortlist = await fetchLeadShortlist(leadId);
+        return { shortlist } as T;
+      }
+
+      if (lead.is_deleted === 1) {
+        throw new Error('Cannot modify shortlist on a deleted lead.');
+      }
+
+      if (method === 'POST') {
+        const currentBefore = await fetchLeadShortlist(leadId);
+        const targetEntityId = String(body.entity_id || '').trim();
+        const targetType = body.item_type === 'project' ? 'project' : 'property';
+        const alreadyPresent = currentBefore.some(
+          (x) => x.item_type === targetType && x.entity_id === targetEntityId
+        );
+
+        const item = await upsertLeadShortlistItem(
+          leadId,
+          {
+            item_type: targetType,
+            entity_id: targetEntityId,
+            entity_code: String(body.entity_code || ''),
+            title: String(body.title || ''),
+            subtitle: String(body.subtitle || ''),
+            project_id: String(body.project_id || targetEntityId),
+            locality: String(body.locality || ''),
+            match_tier:
+              body.match_tier === 'exact' || body.match_tier === 'near' ? body.match_tier : 'manual',
+            matched_criteria: Array.isArray(body.matched_criteria)
+              ? body.matched_criteria.map((s) => String(s))
+              : [],
+            missed_criteria: Array.isArray(body.missed_criteria)
+              ? body.missed_criteria.map((s) => String(s))
+              : [],
+            display_price:
+              body.display_price !== null &&
+              body.display_price !== undefined &&
+              Number.isFinite(Number(body.display_price))
+                ? Number(body.display_price)
+                : null,
+            consultant_notes: body.consultant_notes ? String(body.consultant_notes) : null,
+          },
+          user
+        );
+
+        if (!alreadyPresent) {
+          await writeTimeline(
+            leadId,
+            'Inventory Shortlisted',
+            `Shortlisted ${item.item_type === 'project' ? 'Project' : 'Property'} ${item.entity_code} (${item.title}) for ${lead.lead_code}.`,
+            user
+          );
+        }
+
+        const shortlist = await fetchLeadShortlist(leadId);
+        return { item, shortlist } as T;
+      }
+
+      if (method === 'PATCH') {
+        if (itemId) {
+          const item = await updateLeadShortlistNote(
+            leadId,
+            itemId,
+            body.consultant_notes !== undefined && body.consultant_notes !== null
+              ? String(body.consultant_notes)
+              : null
+          );
+          const shortlist = await fetchLeadShortlist(leadId);
+          return { item, shortlist } as T;
+        }
+        if (Array.isArray(body.orderedIds)) {
+          await reorderLeadShortlist(
+            leadId,
+            body.orderedIds.map((x) => String(x)).filter(Boolean)
+          );
+          const shortlist = await fetchLeadShortlist(leadId);
+          return { shortlist } as T;
+        }
+        throw new Error('Invalid shortlist update request.');
+      }
+
+      if (method === 'DELETE' && itemId) {
+        const currentBefore = await fetchLeadShortlist(leadId);
+        const target = currentBefore.find((x) => x.id === itemId);
+        await removeLeadShortlistItem(leadId, itemId);
+        if (target) {
+          await writeTimeline(
+            leadId,
+            'Shortlist Updated',
+            `Removed ${target.entity_code} (${target.title}) from ${lead.lead_code} shortlist.`,
+            user
+          );
+        }
+        const shortlist = await fetchLeadShortlist(leadId);
+        return { shortlist } as T;
+      }
     }
   }
 

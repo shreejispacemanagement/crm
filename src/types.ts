@@ -871,3 +871,30 @@ export function computePropertyPricingBreakdown(input: {
   };
 }
 
+// ==================== MATCHMAKING & LEAD SHORTLIST ====================
+
+export type MatchTier = 'exact' | 'near' | 'alternative';
+export type MatchShortlistItemType = 'property' | 'project';
+
+export interface LeadShortlistItem {
+  id: string;
+  lead_id: string;
+  item_type: MatchShortlistItemType;
+  entity_id: string;
+  entity_code: string;
+  title: string;
+  subtitle: string;
+  project_id: string;
+  locality: string;
+  match_tier: 'exact' | 'near' | 'manual';
+  matched_criteria: string[];
+  missed_criteria: string[];
+  display_price: number | null;
+  consultant_notes: string | null;
+  sort_order: number;
+  added_by: string;
+  added_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+

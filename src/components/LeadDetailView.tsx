@@ -4,10 +4,12 @@ import {
   CalendarPlus,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   Maximize2,
   MessageSquarePlus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Trash2,
   UserCheck,
   X,
@@ -36,11 +38,13 @@ import {
   type CommunicationRecord,
   type DuplicateMatch,
   type LeadRecord,
+  type LeadShortlistItem,
   type MasterItem,
   type TimelineEvent,
   type UserProfile,
 } from '../types.ts';
 import { LeadContactActions } from './LeadContactActions.tsx';
+import { LeadMatchmakingView } from './LeadMatchmakingView.tsx';
 import { BookingModal, DeadModal, ReassignModal, ReopenModal } from './StageModals.tsx';
 
 interface LeadDetailViewProps {
@@ -49,10 +53,13 @@ interface LeadDetailViewProps {
   users: UserProfile[];
   masters: MasterItem[];
   variant?: 'page' | 'drawer';
+  initialWorkspaceTab?: 'profile' | 'matchmaking';
   backLabel?: string;
   onBack: () => void;
   onSwitchToFullPage?: () => void;
   onOpenLead: (id: string) => void;
+  onOpenProperty?: (propertyId: string) => void;
+  onOpenProject?: (projectId: string) => void;
   onMutated: () => void;
 }
 
@@ -62,10 +69,13 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
   users,
   masters,
   variant = 'page',
+  initialWorkspaceTab = 'profile',
   backLabel = 'Back to Leads',
   onBack,
   onSwitchToFullPage,
   onOpenLead,
+  onOpenProperty,
+  onOpenProject,
   onMutated,
 }) => {
   const isDrawer = variant === 'drawer';
@@ -75,9 +85,11 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
+  const [shortlist, setShortlist] = useState<LeadShortlistItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [workspaceTab, setWorkspaceTab] = useState<'profile' | 'matchmaking'>(initialWorkspaceTab);
   const [activeTab, setActiveTab] = useState<'timeline' | 'activities' | 'communications' | 'audit'>('timeline');
 
   // Inline edit state
@@ -125,6 +137,7 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
         timeline: TimelineEvent[];
         auditLogs: AuditLogEntry[];
         duplicates: DuplicateMatch[];
+        shortlist?: LeadShortlistItem[];
       }>(`/api/leads/${leadId}`);
       setLead(res.lead);
       setActivities(res.activities);
@@ -132,6 +145,7 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
       setTimeline(res.timeline);
       setAuditLogs(res.auditLogs);
       setDuplicates(res.duplicates);
+      setShortlist(res.shortlist || []);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -140,6 +154,7 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
   };
 
   useEffect(() => {
+    setWorkspaceTab(initialWorkspaceTab);
     setEditingCustomer(false);
     setEditingRequirement(false);
     setEditingBooking(false);
@@ -149,7 +164,7 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
     setReschedulingAct(null);
     setCancellingAct(null);
     load();
-  }, [leadId]);
+  }, [leadId, initialWorkspaceTab]);
 
   const stages = masters
     .filter((m) => m.category === 'lead_stage' && m.is_active === 1)
@@ -590,6 +605,46 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
           </div>
         </div>
 
+        {/* Workspace Switcher: Profile vs Matchmaking & Shortlist */}
+        <div className="mt-4 pt-3 border-t border-[#E2E8F0] dark:border-[#1E3349] flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('profile')}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                workspaceTab === 'profile'
+                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                  : 'text-[#525252] hover:bg-[#FBF6EE] dark:text-[#A3A3A3] dark:hover:bg-[#1A2C40]'
+              }`}
+            >
+              Lead Profile &amp; Timeline
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceTab('matchmaking')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                workspaceTab === 'matchmaking'
+                  ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                  : 'border border-[#C99B56]/40 text-[#16273A] hover:bg-[#FBF6EE] dark:text-[#FBF6EE] dark:hover:bg-[#2A2318]'
+              }`}
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#C99B56]" />
+              Matchmaking &amp; Shortlist
+              <span className="font-mono-tabular text-[11px] opacity-85">({shortlist.length})</span>
+            </button>
+          </div>
+
+          {isDrawer && workspaceTab === 'matchmaking' && onSwitchToFullPage && (
+            <button
+              type="button"
+              onClick={onSwitchToFullPage}
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C99B56] hover:underline"
+            >
+              <Maximize2 className="h-3 w-3" /> Open Full-Width Matchmaking
+            </button>
+          )}
+        </div>
+
         {error && (
           <div className="mt-3 rounded-lg border border-red-500/30 bg-red-50 px-3 py-2 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">
             {error}
@@ -622,6 +677,41 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
         )}
       </div>
 
+      {workspaceTab === 'matchmaking' ? (
+        <LeadMatchmakingView
+          lead={lead}
+          initialShortlist={shortlist}
+          canEditShortlist={canEdit && lead.is_deleted === 0}
+          onShortlistChanged={setShortlist}
+          onEditRequirement={() => {
+            setWorkspaceTab('profile');
+            setEditDraft({
+              localities: [...lead.localities],
+              budget_from: lead.budget_from ?? '',
+              budget_to: lead.budget_to ?? '',
+              min_area: lead.min_area ?? '',
+              max_area: lead.max_area ?? '',
+              min_plot_area: lead.min_plot_area ?? '',
+              max_plot_area: lead.max_plot_area ?? '',
+              min_construction_area: lead.min_construction_area ?? '',
+              max_construction_area: lead.max_construction_area ?? '',
+              area_unit: lead.area_unit || getDefaultAreaUnitForSubtype(lead.property_subtype),
+              bhk_config: lead.bhk_config || '',
+              commercial_config: lead.commercial_config || '',
+              furnishing_type: lead.furnishing_type || '',
+              preferred_floor: lead.preferred_floor || '',
+              possession_pref: lead.possession_pref || '',
+              required_workstations: lead.required_workstations ?? '',
+              required_cabins: lead.required_cabins ?? '',
+              requirement_remarks: lead.requirement_remarks || '',
+            });
+            setEditingRequirement(true);
+          }}
+          onOpenProperty={onOpenProperty}
+          onOpenProject={onOpenProject}
+        />
+      ) : (
+        <>
       {/* Main Content (2-Column in Full Page, Stacked Activity-First in Drawer) */}
       <div className={isDrawer ? 'flex flex-col gap-4' : 'grid grid-cols-1 lg:grid-cols-12 gap-5'}>
         {/* Left Column: Customer, Requirement, Booking/Dead Details */}
@@ -868,39 +958,48 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
 
           {/* Property Requirement */}
           <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 dark:border-[#1E3349] dark:bg-[#121E2C]">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between gap-2 mb-3">
               <h2 className="text-sm font-semibold text-[#16273A] dark:text-white">Property Requirement</h2>
-              {canEdit && !editingRequirement && (
+              <div className="flex items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    setEditDraft({
-                      localities: [...lead.localities],
-                      budget_from: lead.budget_from ?? '',
-                      budget_to: lead.budget_to ?? '',
-                      min_area: lead.min_area ?? '',
-                      max_area: lead.max_area ?? '',
-                      min_plot_area: lead.min_plot_area ?? '',
-                      max_plot_area: lead.max_plot_area ?? '',
-                      min_construction_area: lead.min_construction_area ?? '',
-                      max_construction_area: lead.max_construction_area ?? '',
-                      area_unit: lead.area_unit || getDefaultAreaUnitForSubtype(lead.property_subtype),
-                      bhk_config: lead.bhk_config || '',
-                      commercial_config: lead.commercial_config || '',
-                      furnishing_type: lead.furnishing_type || '',
-                      preferred_floor: lead.preferred_floor || '',
-                      possession_pref: lead.possession_pref || '',
-                      required_workstations: lead.required_workstations ?? '',
-                      required_cabins: lead.required_cabins ?? '',
-                      requirement_remarks: lead.requirement_remarks || '',
-                    });
-                    setEditingRequirement(true);
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-[#C99B56] hover:underline"
+                  onClick={() => setWorkspaceTab('matchmaking')}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#16273A] hover:text-[#C99B56] dark:text-[#FBF6EE] dark:hover:text-[#C99B56]"
                 >
-                  <Edit3 className="h-3 w-3" /> Edit
+                  <Sparkles className="h-3 w-3 text-[#C99B56]" /> Find Matches
                 </button>
-              )}
+                {canEdit && !editingRequirement && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditDraft({
+                        localities: [...lead.localities],
+                        budget_from: lead.budget_from ?? '',
+                        budget_to: lead.budget_to ?? '',
+                        min_area: lead.min_area ?? '',
+                        max_area: lead.max_area ?? '',
+                        min_plot_area: lead.min_plot_area ?? '',
+                        max_plot_area: lead.max_plot_area ?? '',
+                        min_construction_area: lead.min_construction_area ?? '',
+                        max_construction_area: lead.max_construction_area ?? '',
+                        area_unit: lead.area_unit || getDefaultAreaUnitForSubtype(lead.property_subtype),
+                        bhk_config: lead.bhk_config || '',
+                        commercial_config: lead.commercial_config || '',
+                        furnishing_type: lead.furnishing_type || '',
+                        preferred_floor: lead.preferred_floor || '',
+                        possession_pref: lead.possession_pref || '',
+                        required_workstations: lead.required_workstations ?? '',
+                        required_cabins: lead.required_cabins ?? '',
+                        requirement_remarks: lead.requirement_remarks || '',
+                      });
+                      setEditingRequirement(true);
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-[#C99B56] hover:underline"
+                  >
+                    <Edit3 className="h-3 w-3" /> Edit
+                  </button>
+                )}
+              </div>
             </div>
 
             {editingRequirement ? (
@@ -1326,6 +1425,65 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
                   </div>
                 )}
               </dl>
+            )}
+          </div>
+
+          {/* Shortlisted Options for Proposal */}
+          <div className="rounded-xl border border-[#E2E8F0] bg-white p-5 dark:border-[#1E3349] dark:bg-[#121E2C]">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h2 className="text-sm font-semibold text-[#16273A] dark:text-white">
+                Shortlisted for Proposal ({shortlist.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setWorkspaceTab('matchmaking')}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#C99B56] hover:underline"
+              >
+                <Sparkles className="h-3 w-3" /> {shortlist.length > 0 ? 'Manage Matches' : 'Find Matches'}
+              </button>
+            </div>
+            {shortlist.length === 0 ? (
+              <p className="text-xs text-[#737373] dark:text-[#A3A3A3]">
+                No properties or projects shortlisted yet. Open Matchmaking &amp; Shortlist to match live inventory against this requirement.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#E2E8F0]/70 dark:divide-[#1E3349]">
+                {shortlist.map((item, idx) => (
+                  <div key={item.id} className="py-2.5 flex items-start justify-between gap-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono-tabular font-bold text-[#737373]">#{idx + 1}</span>
+                        <span className="font-mono-tabular font-bold text-[#C99B56]">{item.entity_code}</span>
+                        <span className="text-[11px] text-[#737373]">
+                          · {item.item_type === 'project' ? 'Project' : 'Unit'}
+                        </span>
+                      </div>
+                      <div className="font-medium text-[#16273A] dark:text-white truncate">{item.title}</div>
+                      <div className="text-[11px] text-[#525252] dark:text-[#A3A3A3] truncate">
+                        {item.locality}
+                        {item.display_price !== null ? ` · ${formatINR(item.display_price, true)}` : ''}
+                      </div>
+                      {item.consultant_notes && (
+                        <div className="text-[11px] text-[#737373] dark:text-[#A3A3A3] mt-0.5 truncate">
+                          Note: {item.consultant_notes}
+                        </div>
+                      )}
+                    </div>
+                    {(onOpenProperty || onOpenProject) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (item.item_type === 'property') onOpenProperty?.(item.entity_id);
+                          else onOpenProject?.(item.entity_id);
+                        }}
+                        className="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium text-[#C99B56] hover:underline"
+                      >
+                        Open <ExternalLink className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 
@@ -1894,6 +2052,8 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
           </div>
         </div>
       </div>
+        </>
+      )}
 
       {bookingModalStage && (
         <BookingModal

@@ -717,6 +717,39 @@ service cloud.firestore {
         && data.createdAt == request.time;
     }
 
+    function isValidLeadShortlistItem(data, itemId, leadId) {
+      return data.keys().hasAll([
+          'id', 'lead_id', 'item_type', 'entity_id', 'entity_code', 'title', 'subtitle',
+          'project_id', 'locality', 'match_tier', 'matched_criteria', 'missed_criteria',
+          'sort_order', 'added_by', 'added_by_name', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'lead_id', 'item_type', 'entity_id', 'entity_code', 'title', 'subtitle',
+          'project_id', 'locality', 'match_tier', 'matched_criteria', 'missed_criteria',
+          'display_price', 'consultant_notes', 'sort_order', 'added_by', 'added_by_name',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == itemId
+        && data.lead_id == leadId
+        && data.item_type in ['property', 'project']
+        && isValidId(data.entity_id)
+        && isValidId(data.project_id)
+        && data.entity_code is string && data.entity_code.size() >= 1 && data.entity_code.size() <= 40
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.subtitle is string && data.subtitle.size() >= 1 && data.subtitle.size() <= 200
+        && data.locality is string && data.locality.size() <= 120
+        && data.match_tier in ['exact', 'near', 'manual']
+        && isStringList(data, 'matched_criteria', 0, 20)
+        && isStringList(data, 'missed_criteria', 0, 20)
+        && isOptionalNumber(data, 'display_price')
+        && isOptionalString(data, 'consultant_notes', 500)
+        && data.sort_order is number && data.sort_order >= 0
+        && data.added_by is string && data.added_by.size() >= 1 && data.added_by.size() <= 128
+        && data.added_by_name is string && data.added_by_name.size() >= 1 && data.added_by_name.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ==================== COLLECTION MATCH RULES ====================
 
     match /test/connection {
@@ -957,6 +990,70 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveUser())
           && isValidTimelineEvent(incoming(), eventId, leadId)
           && (exists(/databases/$(database)/documents/leads/$(leadId)) || existsAfter(/databases/$(database)/documents/leads/$(leadId)));
+      }
+
+      match /shortlist/{itemId} {
+        allow get, list: if isValidId(leadId) && (
+          isSuperAdmin()
+          || (
+            isActiveUser()
+            && get(/databases/$(database)/documents/leads/$(leadId)).data.is_deleted == false
+            && (
+              get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_uid == request.auth.uid
+              || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_email == authEmail()
+            )
+          )
+        );
+        allow create: if isValidId(leadId)
+          && isValidId(itemId)
+          && (isSuperAdmin() || isActiveUser())
+          && isValidLeadShortlistItem(incoming(), itemId, leadId)
+          && incoming().added_by == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/leads/$(leadId))
+          && (
+            isSuperAdmin()
+            || (
+              get(/databases/$(database)/documents/leads/$(leadId)).data.is_deleted == false
+              && (
+                get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_uid == request.auth.uid
+                || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_email == authEmail()
+              )
+            )
+          );
+        allow update: if isValidId(leadId)
+          && isValidId(itemId)
+          && (isSuperAdmin() || isActiveUser())
+          && isValidLeadShortlistItem(incoming(), itemId, leadId)
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().added_by == existing().added_by
+          && exists(/databases/$(database)/documents/leads/$(leadId))
+          && (
+            isSuperAdmin()
+            || (
+              get(/databases/$(database)/documents/leads/$(leadId)).data.is_deleted == false
+              && (
+                get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_uid == request.auth.uid
+                || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_email == authEmail()
+              )
+            )
+          );
+        allow delete: if isValidId(leadId)
+          && isValidId(itemId)
+          && (isSuperAdmin() || isActiveUser())
+          && exists(/databases/$(database)/documents/leads/$(leadId))
+          && (
+            isSuperAdmin()
+            || (
+              get(/databases/$(database)/documents/leads/$(leadId)).data.is_deleted == false
+              && (
+                get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_uid == request.auth.uid
+                || get(/databases/$(database)/documents/leads/$(leadId)).data.assigned_to_email == authEmail()
+              )
+            )
+          );
       }
     }
 

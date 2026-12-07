@@ -703,6 +703,51 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "parent_id", "data_url", "sort_order", "uploaded_by", "createdAt"]
+    },
+    "LeadShortlistItem": {
+      "title": "LeadShortlistItem",
+      "description": "Shortlisted property unit or project saved from Lead Requirement Matchmaking for proposal generation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lead_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "item_type": { "type": "string", "enum": ["property", "project"] },
+        "entity_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "entity_code": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subtitle": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "project_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "locality": { "type": "string", "maxLength": 120 },
+        "match_tier": { "type": "string", "enum": ["exact", "near", "manual"] },
+        "matched_criteria": { "type": "array", "description": "Factual matched requirement criteria labels" },
+        "missed_criteria": { "type": "array", "description": "Factual gap or unmatched criteria labels" },
+        "display_price": { "type": "number" },
+        "consultant_notes": { "type": "string", "maxLength": 500 },
+        "sort_order": { "type": "number" },
+        "added_by": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "added_by_name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "lead_id",
+        "item_type",
+        "entity_id",
+        "entity_code",
+        "title",
+        "subtitle",
+        "project_id",
+        "locality",
+        "match_tier",
+        "matched_criteria",
+        "missed_criteria",
+        "sort_order",
+        "added_by",
+        "added_by_name",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -745,6 +790,10 @@
     "/leads/{leadId}/timeline/{eventId}": {
       "schema": { "$ref": "#/entities/TimelineEvent" },
       "description": "Append-only chronological lead timeline."
+    },
+    "/leads/{leadId}/shortlist/{itemId}": {
+      "schema": { "$ref": "#/entities/LeadShortlistItem" },
+      "description": "Shortlisted properties and projects matched against lead requirements for proposal generation."
     },
     "/activities/{activityId}": {
       "schema": { "$ref": "#/entities/Activity" },

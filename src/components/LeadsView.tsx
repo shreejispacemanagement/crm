@@ -37,6 +37,8 @@ interface LeadsViewProps {
   onUserUpdated: (u: UserProfile) => void;
   onSettingsUpdated: (s: CompanySettings) => void;
   onOpenLead: (leadId: string) => void;
+  onOpenProperty?: (propertyId: string) => void;
+  onOpenProject?: (projectId: string) => void;
   onCreateLead: () => void;
   onWorkspaceRefresh?: () => void;
   refreshSignal: number;
@@ -50,6 +52,8 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
   onUserUpdated,
   onSettingsUpdated,
   onOpenLead,
+  onOpenProperty,
+  onOpenProject,
   onCreateLead,
   onWorkspaceRefresh,
   refreshSignal,
@@ -1078,6 +1082,14 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                 onOpenLead(targetId);
               }}
               onOpenLead={(nextId) => setDrawerLeadId(nextId)}
+              onOpenProperty={(propertyId) => {
+                setDrawerLeadId(null);
+                onOpenProperty?.(propertyId);
+              }}
+              onOpenProject={(projectId) => {
+                setDrawerLeadId(null);
+                onOpenProject?.(projectId);
+              }}
               onMutated={() => {
                 fetchLeads(true);
                 onWorkspaceRefresh?.();
