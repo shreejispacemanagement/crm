@@ -13,7 +13,7 @@ import {
   Table as TableIcon,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import { apiDownload, apiFetch, formatBudgetRange, formatDateOnly } from '../lib/api.ts';
+import { apiDownload, apiFetch, formatBudgetRange, formatDateOnly, openDatePickerOnClick } from '../lib/api.ts';
 import {
   ALL_TABLE_COLUMNS,
   type CompanySettings,
@@ -740,13 +740,15 @@ export const LeadsView: React.FC<LeadsViewProps> = ({
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                  onClick={openDatePickerOnClick}
+                  className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
                 />
                 <input
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                  onClick={openDatePickerOnClick}
+                  className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
                 />
               </>
             )}

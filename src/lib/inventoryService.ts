@@ -30,6 +30,9 @@ import {
   PROPERTY_AVAILABILITY_STATUSES,
   PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
+  formatCommercialSubtypes,
+  getFloorRangeList,
+  parseCommercialSubtypes,
   type ApartmentCategory,
   type ApartmentUnitType,
   type BuildingAgeOption,
@@ -39,6 +42,7 @@ import {
   type InventorySizeType,
   type PenthouseUnitType,
   type ProjectApartmentConfigRow,
+  type ProjectCommercialConfigRow,
   type ProjectCommercialPricingRow,
   type ProjectDeveloperContact,
   type ProjectDocType,
@@ -218,6 +222,59 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
     }
   }
 
+  const mappedProjectType = (data.project_type === 'Commercial' ? 'Commercial' : 'Residential') as ProjectType;
+  const parsedCommercialSubs =
+    mappedProjectType === 'Commercial'
+      ? parseCommercialSubtypes(String(data.property_subtype || 'Offices'))
+      : [];
+  const mappedSubtype =
+    mappedProjectType === 'Commercial'
+      ? formatCommercialSubtypes(parsedCommercialSubs.length > 0 ? parsedCommercialSubs : ['Offices'])
+      : String(data.property_subtype || 'Apartments');
+  const defaultCommercialSub = parsedCommercialSubs[0] || 'Offices';
+
+  const legacyCommercialFloorFrom = data.commercial_floor_from ? String(data.commercial_floor_from) : null;
+  const legacyCommercialFloorTo = data.commercial_floor_to ? String(data.commercial_floor_to) : null;
+  const legacyCommercialMinSize = toFiniteNumberOrNull(data.commercial_min_size);
+  const legacyCommercialMaxSize = toFiniteNumberOrNull(data.commercial_max_size);
+  const legacyCommercialSizeType = asSizeTypeOrNull(data.commercial_size_type);
+  const legacyCommercialSizeUom = asAreaUomOrNull(data.commercial_size_uom);
+
+  const rawCommercialConfigs = Array.isArray(data.commercial_configs)
+    ? (data.commercial_configs as Record<string, unknown>[]).map((row) => ({
+        id: String(row.id || uidGen('ccfg')),
+        subtype: String(row.subtype || defaultCommercialSub),
+        floor_from: String(row.floor_from || 'Ground Floor'),
+        floor_to: String(row.floor_to || row.floor_from || '10th Floor'),
+        min_size: toFiniteNumberOrNull(row.min_size),
+        max_size: toFiniteNumberOrNull(row.max_size),
+        size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
+        uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
+      }))
+    : [];
+
+  const commercialConfigs: ProjectCommercialConfigRow[] =
+    rawCommercialConfigs.length > 0
+      ? rawCommercialConfigs
+      : mappedProjectType === 'Commercial' &&
+          (legacyCommercialFloorFrom ||
+            legacyCommercialFloorTo ||
+            legacyCommercialMinSize !== null ||
+            legacyCommercialMaxSize !== null)
+        ? [
+            {
+              id: 'ccfg_legacy_1',
+              subtype: defaultCommercialSub,
+              floor_from: legacyCommercialFloorFrom || 'Ground Floor',
+              floor_to: legacyCommercialFloorTo || legacyCommercialFloorFrom || '10th Floor',
+              min_size: legacyCommercialMinSize,
+              max_size: legacyCommercialMaxSize,
+              size_type: legacyCommercialSizeType || 'Super Buildup',
+              uom: legacyCommercialSizeUom || 'Sq. Ft.',
+            },
+          ]
+        : [];
+
   return {
     id,
     project_code: String(data.project_code || ''),
@@ -225,8 +282,8 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
     developer_name: String(data.developer_name || ''),
     project_land_area: toFiniteNumberOrNull(data.project_land_area),
     project_land_area_uom: asAreaUomOrNull(data.project_land_area_uom),
-    project_type: (data.project_type === 'Commercial' ? 'Commercial' : 'Residential') as ProjectType,
-    property_subtype: String(data.property_subtype || 'Apartments') as ProjectSubType,
+    project_type: mappedProjectType,
+    property_subtype: mappedSubtype,
     apartment_category:
       data.apartment_category === 'Exclusive Apartments' || data.apartment_category === 'Apartments with Showrooms'
         ? (data.apartment_category as ApartmentCategory)
@@ -264,14 +321,22 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
             terrace_area: terraceArea,
             terrace_uom: terraceUom,
             size: Number(row.size || 0),
-            size_type: asSizeTypeOrNull(row.size_type) || 'Carpet',
+            size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
             uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
           };
         })
       : [],
     showroom_configs: Array.isArray(data.showroom_configs)
-      ? (data.showroom_configs as ProjectShowroomConfigRow[])
+      ? (data.showroom_configs as Record<string, unknown>[]).map((row) => ({
+          id: String(row.id || ''),
+          block: String(row.block || ''),
+          floor: String(row.floor || ''),
+          size: Number(row.size || 0),
+          size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
+          uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
+        }))
       : [],
+    commercial_configs: commercialConfigs,
     construction_compulsory:
       typeof data.construction_compulsory === 'boolean' ? data.construction_compulsory : null,
     min_plot_area: toFiniteNumberOrNull(data.min_plot_area),
@@ -283,17 +348,31 @@ export function mapProjectDoc(id: string, data: Record<string, unknown>): Projec
     construction_area_uom: asAreaUomOrNull(data.construction_area_uom),
     bhk_range_min: data.bhk_range_min ? String(data.bhk_range_min) : null,
     bhk_range_max: data.bhk_range_max ? String(data.bhk_range_max) : null,
-    commercial_floor_from: data.commercial_floor_from ? String(data.commercial_floor_from) : null,
-    commercial_floor_to: data.commercial_floor_to ? String(data.commercial_floor_to) : null,
-    commercial_min_size: toFiniteNumberOrNull(data.commercial_min_size),
-    commercial_max_size: toFiniteNumberOrNull(data.commercial_max_size),
-    commercial_size_type: asSizeTypeOrNull(data.commercial_size_type),
-    commercial_size_uom: asAreaUomOrNull(data.commercial_size_uom),
+    commercial_floor_from: legacyCommercialFloorFrom,
+    commercial_floor_to: legacyCommercialFloorTo,
+    commercial_min_size: legacyCommercialMinSize,
+    commercial_max_size: legacyCommercialMaxSize,
+    commercial_size_type: legacyCommercialSizeType,
+    commercial_size_uom: legacyCommercialSizeUom,
     residential_pricing: Array.isArray(data.residential_pricing)
       ? (data.residential_pricing as ProjectResidentialPricingRow[])
       : [],
     commercial_pricing: Array.isArray(data.commercial_pricing)
-      ? (data.commercial_pricing as ProjectCommercialPricingRow[])
+      ? (data.commercial_pricing as Record<string, unknown>[]).map((row) => {
+          const legacyFloor = row.floor ? String(row.floor) : 'Ground Floor';
+          return {
+            id: String(row.id || uidGen('cp')),
+            subtype: String(row.subtype || defaultCommercialSub),
+            floor_from: String(row.floor_from || legacyFloor),
+            floor_to: String(row.floor_to || row.floor_from || legacyFloor),
+            min_size: toFiniteNumberOrNull(row.min_size),
+            max_size: toFiniteNumberOrNull(row.max_size),
+            size_type: asSizeTypeOrNull(row.size_type) || 'Super Buildup',
+            uom: asAreaUomOrNull(row.uom) || 'Sq. Ft.',
+            rate: toFiniteNumberOrNull(row.rate),
+            rate_uom: asRateUomOrNull(row.rate_uom) || 'Per Sq. Ft.',
+          };
+        })
       : [],
     other_charges: Array.isArray(data.other_charges)
       ? (data.other_charges as Record<string, unknown>[]).map((row) => ({
@@ -564,9 +643,23 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     throw new Error('Project Type must be Residential or Commercial.');
   }
 
-  const propertySubtype = String(body.property_subtype || '') as ProjectSubType;
-  if (!PROJECT_SUBTYPES_BY_TYPE[projectType].includes(propertySubtype)) {
-    throw new Error(`Invalid Property Sub Type "${propertySubtype}" for ${projectType}.`);
+  let propertySubtype: string;
+  let selectedCommercialSubtypes: ProjectSubType[] = [];
+  if (projectType === 'Commercial') {
+    const rawSubs = body.property_subtypes ?? body.property_subtype;
+    selectedCommercialSubtypes = parseCommercialSubtypes(
+      Array.isArray(rawSubs) ? (rawSubs as string[]) : String(rawSubs || '')
+    );
+    if (selectedCommercialSubtypes.length === 0) {
+      throw new Error('Select at least one Commercial Property Sub Type (Offices, Showrooms, or Corporate Houses).');
+    }
+    propertySubtype = formatCommercialSubtypes(selectedCommercialSubtypes);
+  } else {
+    const singleSub = String(body.property_subtype || '') as ProjectSubType;
+    if (!PROJECT_SUBTYPES_BY_TYPE.Residential.includes(singleSub)) {
+      throw new Error(`Invalid Property Sub Type "${singleSub}" for Residential.`);
+    }
+    propertySubtype = singleSub;
   }
 
   let apartmentCategory: ApartmentCategory | null = null;
@@ -711,6 +804,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
   // Subtype-specific configs
   const apartmentConfigs: ProjectApartmentConfigRow[] = [];
   const showroomConfigs: ProjectShowroomConfigRow[] = [];
+  const commercialConfigs: ProjectCommercialConfigRow[] = [];
   let constructionCompulsory: boolean | null = null;
   let minPlotArea: number | null = null;
   let maxPlotArea: number | null = null;
@@ -792,7 +886,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
         const block = String(r.block || '').trim().slice(0, 40);
         const floor = String(r.floor || '').trim().slice(0, 40);
         const size = toFiniteNumberOrNull(r.size);
-        const sizeType = asSizeTypeOrNull(r.size_type) || 'Carpet';
+        const sizeType = asSizeTypeOrNull(r.size_type) || 'Super Buildup';
         const uom = asAreaUomOrNull(r.uom) || 'Sq. Ft.';
         if (!block && !floor && size === null) continue;
         if (!block || !floor || size === null || size <= 0) {
@@ -841,23 +935,74 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
       bhkRangeMax = body.bhk_range_max ? String(body.bhk_range_max).trim().slice(0, 40) : null;
     }
   } else if (projectType === 'Commercial') {
-    commercialFloorFrom = body.commercial_floor_from ? String(body.commercial_floor_from).trim().slice(0, 40) : null;
-    commercialFloorTo = body.commercial_floor_to ? String(body.commercial_floor_to).trim().slice(0, 40) : null;
-    commercialMinSize = toFiniteNumberOrNull(body.commercial_min_size);
-    commercialMaxSize = toFiniteNumberOrNull(body.commercial_max_size);
-    if ((commercialMinSize !== null && commercialMinSize < 0) || (commercialMaxSize !== null && commercialMaxSize < 0)) {
-      throw new Error('Commercial Size cannot be negative.');
+    if (Array.isArray(body.commercial_configs)) {
+      for (const raw of body.commercial_configs.slice(0, 100)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const rawSub = String(r.subtype || '').trim();
+        const floorFrom = String(r.floor_from || '').trim().slice(0, 40);
+        const floorTo = String(r.floor_to || '').trim().slice(0, 40);
+        const minS = toFiniteNumberOrNull(r.min_size);
+        const maxS = toFiniteNumberOrNull(r.max_size);
+        if (!rawSub && !floorFrom && !floorTo && minS === null && maxS === null) continue;
+        const rowSub = (selectedCommercialSubtypes.includes(rawSub as ProjectSubType)
+          ? rawSub
+          : PROJECT_SUBTYPES_BY_TYPE.Commercial.includes(rawSub as ProjectSubType)
+            ? rawSub
+            : '') as ProjectSubType | '';
+        if (!rowSub) {
+          throw new Error('Select a valid Commercial Sub Type in every Commercial Configuration row.');
+        }
+        if (!floorFrom || !floorTo) {
+          throw new Error(`Select Floor Range From & To for ${rowSub} in Commercial Configuration.`);
+        }
+        if ((minS !== null && minS < 0) || (maxS !== null && maxS < 0)) {
+          throw new Error(`Commercial Size cannot be negative (${rowSub}).`);
+        }
+        if (minS !== null && maxS !== null && minS > maxS) {
+          throw new Error(`Commercial Minimum Size cannot exceed Maximum Size (${rowSub}).`);
+        }
+        commercialConfigs.push({
+          id: r.id ? String(r.id).slice(0, 64) : uidGen('ccfg'),
+          subtype: rowSub,
+          floor_from: floorFrom,
+          floor_to: floorTo,
+          min_size: minS,
+          max_size: maxS,
+          size_type: asSizeTypeOrNull(r.size_type) || 'Super Buildup',
+          uom: asAreaUomOrNull(r.uom) || 'Sq. Ft.',
+        });
+      }
     }
-    commercialSizeType =
-      commercialMinSize !== null || commercialMaxSize !== null
-        ? asSizeTypeOrNull(body.commercial_size_type) || 'Carpet'
-        : null;
-    commercialSizeUom =
-      commercialMinSize !== null || commercialMaxSize !== null
-        ? asAreaUomOrNull(body.commercial_size_uom) || 'Sq. Ft.'
-        : null;
-    if (commercialMinSize !== null && commercialMaxSize !== null && commercialMinSize > commercialMaxSize) {
-      throw new Error('Commercial Minimum Size cannot exceed Maximum Size.');
+
+    if (commercialConfigs.length > 0) {
+      commercialFloorFrom = commercialConfigs[0].floor_from;
+      commercialFloorTo = commercialConfigs[0].floor_to;
+      const mins = commercialConfigs.map((c) => c.min_size).filter((v): v is number => v !== null);
+      const maxs = commercialConfigs.map((c) => c.max_size).filter((v): v is number => v !== null);
+      commercialMinSize = mins.length > 0 ? Math.min(...mins) : null;
+      commercialMaxSize = maxs.length > 0 ? Math.max(...maxs) : null;
+      commercialSizeType = commercialConfigs[0].size_type || 'Super Buildup';
+      commercialSizeUom = commercialConfigs[0].uom || 'Sq. Ft.';
+    } else {
+      commercialFloorFrom = body.commercial_floor_from ? String(body.commercial_floor_from).trim().slice(0, 40) : null;
+      commercialFloorTo = body.commercial_floor_to ? String(body.commercial_floor_to).trim().slice(0, 40) : null;
+      commercialMinSize = toFiniteNumberOrNull(body.commercial_min_size);
+      commercialMaxSize = toFiniteNumberOrNull(body.commercial_max_size);
+      if ((commercialMinSize !== null && commercialMinSize < 0) || (commercialMaxSize !== null && commercialMaxSize < 0)) {
+        throw new Error('Commercial Size cannot be negative.');
+      }
+      commercialSizeType =
+        commercialMinSize !== null || commercialMaxSize !== null
+          ? asSizeTypeOrNull(body.commercial_size_type) || 'Super Buildup'
+          : null;
+      commercialSizeUom =
+        commercialMinSize !== null || commercialMaxSize !== null
+          ? asAreaUomOrNull(body.commercial_size_uom) || 'Sq. Ft.'
+          : null;
+      if (commercialMinSize !== null && commercialMaxSize !== null && commercialMinSize > commercialMaxSize) {
+        throw new Error('Commercial Minimum Size cannot exceed Maximum Size.');
+      }
     }
   }
 
@@ -884,7 +1029,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
           config_id: r.config_id ? String(r.config_id).slice(0, 64) : null,
           bhk,
           configured_size: configuredSize,
-          size_type: configuredSize !== null ? sizeType || 'Carpet' : null,
+          size_type: configuredSize !== null ? sizeType || 'Super Buildup' : null,
           size_uom: sizeUom,
           pricing_method: 'rate_based',
           regular_rate: reg,
@@ -905,7 +1050,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
           config_id: r.config_id ? String(r.config_id).slice(0, 64) : null,
           bhk,
           configured_size: configuredSize,
-          size_type: sizeType || 'Carpet',
+          size_type: sizeType || 'Super Buildup',
           size_uom: sizeUom || 'Sq. Ft.',
           pricing_method: 'unit_wise',
           regular_rate: null,
@@ -923,24 +1068,35 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     for (const raw of body.commercial_pricing.slice(0, 100)) {
       if (!raw || typeof raw !== 'object') continue;
       const r = raw as Record<string, unknown>;
-      const floor = String(r.floor || '').trim().slice(0, 40);
+      const rawSub = String(r.subtype || selectedCommercialSubtypes[0] || '').trim();
+      const legacyFloor = r.floor ? String(r.floor).trim().slice(0, 40) : '';
+      const floorFrom = String(r.floor_from || legacyFloor || '').trim().slice(0, 40);
+      const floorTo = String(r.floor_to || legacyFloor || floorFrom || '').trim().slice(0, 40);
       const minS = toFiniteNumberOrNull(r.min_size);
       const maxS = toFiniteNumberOrNull(r.max_size);
       const rate = toFiniteNumberOrNull(r.rate);
-      if (!floor && minS === null && maxS === null && rate === null) continue;
-      if (!floor) throw new Error('Floor is required in Commercial Floor Pricing rows.');
+      if (!floorFrom && !floorTo && minS === null && maxS === null && rate === null) continue;
+      const rowSub = (selectedCommercialSubtypes.includes(rawSub as ProjectSubType)
+        ? rawSub
+        : PROJECT_SUBTYPES_BY_TYPE.Commercial.includes(rawSub as ProjectSubType)
+          ? rawSub
+          : selectedCommercialSubtypes[0] || '') as string;
+      if (!rowSub) throw new Error('Sub Type is required in Commercial Pricing rows.');
+      if (!floorFrom || !floorTo) throw new Error(`Floor Range (From & To) is required in Commercial Pricing (${rowSub}).`);
       if ((minS !== null && minS < 0) || (maxS !== null && maxS < 0) || (rate !== null && rate < 0)) {
-        throw new Error(`Size and Rate cannot be negative on ${floor}.`);
+        throw new Error(`Size and Rate cannot be negative (${rowSub}: ${floorFrom} – ${floorTo}).`);
       }
       if (minS !== null && maxS !== null && minS > maxS) {
-        throw new Error(`Min Size cannot exceed Max Size on ${floor}.`);
+        throw new Error(`Min Size cannot exceed Max Size (${rowSub}: ${floorFrom} – ${floorTo}).`);
       }
       commercialPricing.push({
         id: r.id ? String(r.id).slice(0, 64) : uidGen('cp'),
-        floor,
+        subtype: rowSub,
+        floor_from: floorFrom,
+        floor_to: floorTo,
         min_size: minS,
         max_size: maxS,
-        size_type: asSizeTypeOrNull(r.size_type) || 'Carpet',
+        size_type: asSizeTypeOrNull(r.size_type) || 'Super Buildup',
         uom: asAreaUomOrNull(r.uom) || 'Sq. Ft.',
         rate,
         rate_uom: asRateUomOrNull(r.rate_uom) || 'Per Sq. Ft.',
@@ -1005,6 +1161,7 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
     developer_contacts: developerContacts,
     apartment_configs: apartmentConfigs,
     showroom_configs: showroomConfigs,
+    commercial_configs: commercialConfigs,
     construction_compulsory: constructionCompulsory,
     min_plot_area: minPlotArea,
     max_plot_area: maxPlotArea,
@@ -1029,8 +1186,17 @@ function sanitizeProjectPayload(body: Record<string, unknown>) {
 }
 
 function sanitizePropertyPayload(body: Record<string, unknown>, project: ProjectRecord) {
-  let propertySubtype: ProjectSubType = project.property_subtype;
-  if (
+  let propertySubtype: ProjectSubType = (project.property_subtype || 'Apartments') as ProjectSubType;
+  if (project.project_type === 'Commercial') {
+    const allowedCommercial = parseCommercialSubtypes(project.property_subtype);
+    const validChoices = allowedCommercial.length > 0 ? allowedCommercial : PROJECT_SUBTYPES_BY_TYPE.Commercial;
+    const requestedSub = String(body.property_subtype || validChoices[0]) as ProjectSubType;
+    if (validChoices.includes(requestedSub)) {
+      propertySubtype = requestedSub;
+    } else {
+      throw new Error(`Unit Sub Type must be one of the project's commercial subtypes (${validChoices.join(', ')}).`);
+    }
+  } else if (
     project.project_type === 'Residential' &&
     project.property_subtype === 'Apartments' &&
     project.apartment_category === 'Apartments with Showrooms'
@@ -1071,7 +1237,8 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
     ? String(body.configured_size_label).trim().slice(0, 160)
     : null;
   const configuredSizeValue = toFiniteNumberOrNull(body.configured_size_value);
-  const configuredSizeType = configuredSizeValue !== null ? asSizeTypeOrNull(body.configured_size_type) : null;
+  const configuredSizeType =
+    configuredSizeValue !== null ? asSizeTypeOrNull(body.configured_size_type) || 'Super Buildup' : null;
   const configuredSizeUom = configuredSizeValue !== null ? asAreaUomOrNull(body.configured_size_uom) || 'Sq. Ft.' : null;
 
   // Mandatory Pricing Basis (PRD Section 6.8)
@@ -1664,6 +1831,13 @@ function projectMatchesSizeRange(
       norm(hi, p.construction_area_uom || 'Sq. Ft.'),
     ]);
   }
+  for (const cc of p.commercial_configs) {
+    if ((cc.min_size && cc.min_size > 0) || (cc.max_size && cc.max_size > 0)) {
+      const lo = cc.min_size && cc.min_size > 0 ? cc.min_size : (cc.max_size as number);
+      const hi = cc.max_size && cc.max_size > 0 ? cc.max_size : lo;
+      ranges.push([norm(lo, cc.uom || 'Sq. Ft.'), norm(hi, cc.uom || 'Sq. Ft.')]);
+    }
+  }
   if ((p.commercial_min_size && p.commercial_min_size > 0) || (p.commercial_max_size && p.commercial_max_size > 0)) {
     const lo =
       p.commercial_min_size && p.commercial_min_size > 0
@@ -1759,11 +1933,18 @@ function projectMatchesBudgetRange(
   for (const cp of p.commercial_pricing) {
     if (cp.rate && cp.rate > 0) {
       const rateSqFt = rateToPerSqFt(cp.rate, cp.rate_uom);
-      const loRaw = cp.min_size && cp.min_size > 0 ? cp.min_size : p.commercial_min_size;
-      const hiRaw = cp.max_size && cp.max_size > 0 ? cp.max_size : p.commercial_max_size || loRaw;
+      const matchingCfg =
+        p.commercial_configs.find((cc) => cc.subtype === cp.subtype && ((cc.min_size && cc.min_size > 0) || (cc.max_size && cc.max_size > 0))) ||
+        p.commercial_configs.find((cc) => (cc.min_size && cc.min_size > 0) || (cc.max_size && cc.max_size > 0));
+      const loRaw = cp.min_size && cp.min_size > 0 ? cp.min_size : matchingCfg?.min_size || p.commercial_min_size;
+      const hiRaw =
+        cp.max_size && cp.max_size > 0
+          ? cp.max_size
+          : matchingCfg?.max_size || p.commercial_max_size || loRaw;
+      const uom = cp.uom || matchingCfg?.uom || p.commercial_size_uom || 'Sq. Ft.';
       if (loRaw && loRaw > 0) {
-        const loSq = areaToSqFt(loRaw, cp.uom || p.commercial_size_uom || 'Sq. Ft.');
-        const hiSq = areaToSqFt(hiRaw && hiRaw > 0 ? hiRaw : loRaw, cp.uom || p.commercial_size_uom || 'Sq. Ft.');
+        const loSq = areaToSqFt(loRaw, uom);
+        const hiSq = areaToSqFt(hiRaw && hiRaw > 0 ? hiRaw : loRaw, uom);
         priceRanges.push([rateSqFt * loSq, rateSqFt * hiSq]);
       }
     }
@@ -1813,7 +1994,15 @@ export async function handleInventoryRequest<T = unknown>(
 
     const filtered = projectsAll.filter((p) => {
       if (projectType && p.project_type !== projectType) return false;
-      if (subtype && p.property_subtype !== subtype) return false;
+      if (subtype) {
+        if (p.project_type === 'Commercial') {
+          if (!parseCommercialSubtypes(p.property_subtype).includes(subtype as ProjectSubType)) {
+            return false;
+          }
+        } else if (p.property_subtype !== subtype) {
+          return false;
+        }
+      }
       if (status && p.project_status !== status) return false;
       if (locality && p.locality !== locality) return false;
       const linked = propsByProject[p.id] || [];

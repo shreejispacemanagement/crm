@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { apiDownload, apiFetch, formatDateTime } from '../lib/api.ts';
+import { apiDownload, apiFetch, formatDateTime, openDatePickerOnClick } from '../lib/api.ts';
 import type { ActivityRecord, DatePreset, LeadRecord, UserProfile } from '../types.ts';
 
 export interface DashboardLeadSummary {
@@ -591,14 +591,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   type="date"
                   value={customStart}
                   onChange={(e) => setCustomStart(e.target.value)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                  onClick={openDatePickerOnClick}
+                  className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
                 />
                 <span className="text-xs text-[#737373]">to</span>
                 <input
                   type="date"
                   value={customEnd}
                   onChange={(e) => setCustomEnd(e.target.value)}
-                  className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                  onClick={openDatePickerOnClick}
+                  className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
                 />
               </div>
             )}

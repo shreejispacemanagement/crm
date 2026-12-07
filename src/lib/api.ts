@@ -251,3 +251,12 @@ export function getSubtypeAreaMode(subtype: string | null | undefined): SubtypeA
 export function getDefaultAreaUnitForSubtype(subtype: string | null | undefined): string {
   return getSubtypeAreaMode(subtype) === 'standard' ? 'Sq. Ft.' : 'Sq. Yards (Vaar)';
 }
+
+export function openDatePickerOnClick(e: { currentTarget: HTMLInputElement }) {
+  const input = e.currentTarget as HTMLInputElement & { showPicker?: () => void };
+  try {
+    input.showPicker?.();
+  } catch {
+    // Ignore browsers/states where showPicker cannot be invoked programmatically
+  }
+}

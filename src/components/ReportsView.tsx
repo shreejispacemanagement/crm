@@ -1,6 +1,6 @@
 import { Download } from 'lucide-react';
 import React, { useEffect, useState } from 'react';
-import { apiDownload, apiFetch } from '../lib/api.ts';
+import { apiDownload, apiFetch, openDatePickerOnClick } from '../lib/api.ts';
 import type { DatePreset, UserProfile } from '../types.ts';
 
 interface ReportsViewProps {
@@ -151,13 +151,15 @@ export const ReportsView: React.FC<ReportsViewProps> = ({ user, users, initialRe
               type="date"
               value={customStart}
               onChange={(e) => setCustomStart(e.target.value)}
-              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+              onClick={openDatePickerOnClick}
+              className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
             />
             <input
               type="date"
               value={customEnd}
               onChange={(e) => setCustomEnd(e.target.value)}
-              className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+              onClick={openDatePickerOnClick}
+              className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
             />
           </>
         )}

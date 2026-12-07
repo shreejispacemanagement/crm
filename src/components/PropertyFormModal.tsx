@@ -27,6 +27,7 @@ import {
   PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
   getFloorRangeList,
+  parseCommercialSubtypes,
   type InventoryAreaUom,
   type InventoryImageRecord,
   type InventoryRateUom,
@@ -116,10 +117,14 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     seed?.project_id || preselectedProject?.id || ''
   );
 
-  // Unit Subtype (needed when project is Apartments with Showrooms)
-  const [unitSubtype, setUnitSubtype] = useState<ProjectSubType>(
-    seed?.property_subtype || preselectedProject?.property_subtype || 'Apartments'
-  );
+  // Unit Subtype (needed when project is Apartments with Showrooms or multi-subtype Commercial)
+  const [unitSubtype, setUnitSubtype] = useState<ProjectSubType>(() => {
+    if (seed?.property_subtype) return seed.property_subtype;
+    if (preselectedProject?.project_type === 'Commercial') {
+      return parseCommercialSubtypes(preselectedProject.property_subtype)[0] || 'Offices';
+    }
+    return (preselectedProject?.property_subtype as ProjectSubType) || 'Apartments';
+  });
 
   const [transactionType, setTransactionType] = useState<PropertyTransactionType>(
     isDuplicateMode
@@ -146,7 +151,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     seed?.configured_size_value != null ? String(seed.configured_size_value) : ''
   );
   const [configuredSizeType, setConfiguredSizeType] = useState<InventorySizeType>(
-    seed?.configured_size_type || 'Carpet'
+    seed?.configured_size_type || 'Super Buildup'
   );
   const [configuredSizeUom, setConfiguredSizeUom] = useState<InventoryAreaUom>(
     seed?.configured_size_uom || 'Sq. Ft.'
@@ -299,7 +304,11 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     setSelectedProjectId(projectId);
     const proj = projects.find((p) => p.id === projectId);
     if (proj) {
-      setUnitSubtype(proj.property_subtype);
+      const nextSub =
+        proj.project_type === 'Commercial'
+          ? parseCommercialSubtypes(proj.property_subtype)[0] || 'Offices'
+          : (proj.property_subtype as ProjectSubType);
+      setUnitSubtype(nextSub);
       setBlock('');
       setFloor('');
       setBhkConfig('');
@@ -313,6 +322,15 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     selectedProject?.project_type === 'Residential' &&
     selectedProject?.property_subtype === 'Apartments' &&
     selectedProject?.apartment_category === 'Apartments with Showrooms';
+
+  const commercialSubtypeOptions = useMemo<ProjectSubType[]>(() => {
+    if (selectedProject?.project_type !== 'Commercial') return [];
+    const parsed = parseCommercialSubtypes(selectedProject.property_subtype);
+    return parsed.length > 0 ? parsed : ['Offices'];
+  }, [selectedProject]);
+
+  const isMultiCommercialSubtypes =
+    selectedProject?.project_type === 'Commercial' && commercialSubtypeOptions.length > 1;
 
   const blockOptions = useMemo(() => {
     if (!selectedProject) return [];
@@ -390,6 +408,20 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   const floorChoices = useMemo(() => {
     if (!selectedProject) return COMMERCIAL_FLOOR_OPTIONS;
     if (selectedProject.project_type === 'Commercial') {
+      const configs = selectedProject.commercial_configs || [];
+      const matching = configs.filter((c) => !unitSubtype || c.subtype === unitSubtype);
+      const source = matching.length > 0 ? matching : configs;
+      if (source.length > 0) {
+        const set = new Set<string>();
+        for (const c of source) {
+          for (const fl of getFloorRangeList(c.floor_from, c.floor_to)) {
+            set.add(fl);
+          }
+        }
+        if (set.size > 0) {
+          return COMMERCIAL_FLOOR_OPTIONS.filter((fl) => set.has(fl));
+        }
+      }
       const range = getFloorRangeList(
         selectedProject.commercial_floor_from,
         selectedProject.commercial_floor_to
@@ -765,22 +797,34 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              {isApartmentsWithShowrooms ? (
+              {isApartmentsWithShowrooms || isMultiCommercialSubtypes ? (
                 <div>
-                  <label className={labelCls}>Unit Sub Type (Apartments with Showrooms) *</label>
+                  <label className={labelCls}>
+                    Unit Sub Type (
+                    {isApartmentsWithShowrooms ? 'Apartments with Showrooms' : 'Commercial Project'}) *
+                  </label>
                   <select
                     value={unitSubtype}
                     onChange={(e) => {
                       setUnitSubtype(e.target.value as ProjectSubType);
                       setBlock('');
+                      setFloor('');
                       setConfiguredSizeId('');
                       setConfiguredSizeLabel('');
                       setConfiguredSizeValue('');
                     }}
                     className={inputCls}
                   >
-                    <option value="Apartments">Apartments</option>
-                    <option value="Showrooms">Showrooms</option>
+                    {(isApartmentsWithShowrooms
+                      ? (['Apartments', 'Showrooms'] as ProjectSubType[])
+                      : commercialSubtypeOptions.includes(unitSubtype)
+                      ? commercialSubtypeOptions
+                      : [unitSubtype, ...commercialSubtypeOptions]
+                    ).map((sub) => (
+                      <option key={sub} value={sub}>
+                        {sub}
+                      </option>
+                    ))}
                   </select>
                 </div>
               ) : (
@@ -930,7 +974,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                         setConfiguredSizeId(found.id);
                         setConfiguredSizeLabel(found.label);
                         setConfiguredSizeValue(String(found.value));
-                        setConfiguredSizeType(found.size_type || 'Carpet');
+                        setConfiguredSizeType(found.size_type || 'Super Buildup');
                         setConfiguredSizeUom(found.uom);
                         setBlock(found.block);
                         if ('bhk' in found && found.bhk) setBhkConfig(found.bhk);

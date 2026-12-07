@@ -21,6 +21,7 @@ import {
   getCurrentCrmUser,
   getMobileValidationError,
   handleMobileFieldChange,
+  openDatePickerOnClick,
 } from '../lib/api.ts';
 import { compressImageFile } from '../lib/imageUtils.ts';
 import {
@@ -44,7 +45,9 @@ import {
   PROJECT_OTHER_CHARGE_UOMS,
   PROJECT_STATUS_OPTIONS,
   PROJECT_SUBTYPES_BY_TYPE,
+  formatCommercialSubtypes,
   getFloorRangeList,
+  parseCommercialSubtypes,
   type ApartmentCategory,
   type ApartmentUnitType,
   type BuildingAgeOption,
@@ -55,6 +58,7 @@ import {
   type MasterItem,
   type PenthouseUnitType,
   type ProjectApartmentConfigRow,
+  type ProjectCommercialConfigRow,
   type ProjectCommercialPricingRow,
   type ProjectDeveloperContact,
   type ProjectDocType,
@@ -209,9 +213,23 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     initialProject?.project_land_area_uom || 'Sq. Yard'
   );
   const [projectType, setProjectType] = useState<ProjectType>(initialProject?.project_type || 'Residential');
-  const [propertySubtype, setPropertySubtype] = useState<ProjectSubType>(
-    initialProject?.property_subtype || 'Apartments'
-  );
+  const [propertySubtype, setPropertySubtype] = useState<ProjectSubType>(() => {
+    if (
+      initialProject?.project_type !== 'Commercial' &&
+      initialProject?.property_subtype &&
+      PROJECT_SUBTYPES_BY_TYPE.Residential.includes(initialProject.property_subtype as ProjectSubType)
+    ) {
+      return initialProject.property_subtype as ProjectSubType;
+    }
+    return 'Apartments';
+  });
+  const [commercialSubtypes, setCommercialSubtypes] = useState<ProjectSubType[]>(() => {
+    if (initialProject?.project_type === 'Commercial') {
+      const parsed = parseCommercialSubtypes(initialProject.property_subtype);
+      return parsed.length > 0 ? parsed : ['Offices'];
+    }
+    return ['Offices'];
+  });
   const [apartmentCategory, setApartmentCategory] = useState<ApartmentCategory>(
     initialProject?.apartment_category || 'Exclusive Apartments'
   );
@@ -303,7 +321,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     initialProject?.max_construction_area != null ? String(initialProject.max_construction_area) : ''
   );
   const [constructionSizeType, setConstructionSizeType] = useState<InventorySizeType>(
-    initialProject?.construction_size_type || 'Carpet'
+    initialProject?.construction_size_type || 'Super Buildup'
   );
   const [constructionAreaUom, setConstructionAreaUom] = useState<InventoryAreaUom>(
     initialProject?.construction_area_uom || 'Sq. Ft.'
@@ -311,24 +329,9 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const [bhkRangeMin, setBhkRangeMin] = useState(initialProject?.bhk_range_min || '');
   const [bhkRangeMax, setBhkRangeMax] = useState(initialProject?.bhk_range_max || '');
 
-  // 4.3 Commercial Projects
-  const [commercialFloorFrom, setCommercialFloorFrom] = useState(
-    initialProject?.commercial_floor_from || 'Ground Floor'
-  );
-  const [commercialFloorTo, setCommercialFloorTo] = useState(
-    initialProject?.commercial_floor_to || '10th Floor'
-  );
-  const [commercialMinSize, setCommercialMinSize] = useState(
-    initialProject?.commercial_min_size != null ? String(initialProject.commercial_min_size) : ''
-  );
-  const [commercialMaxSize, setCommercialMaxSize] = useState(
-    initialProject?.commercial_max_size != null ? String(initialProject.commercial_max_size) : ''
-  );
-  const [commercialSizeType, setCommercialSizeType] = useState<InventorySizeType>(
-    initialProject?.commercial_size_type || 'Carpet'
-  );
-  const [commercialSizeUom, setCommercialSizeUom] = useState<InventoryAreaUom>(
-    initialProject?.commercial_size_uom || 'Sq. Ft.'
+  // 4.3 Commercial Projects (Multi-Row Configs Table)
+  const [commercialConfigs, setCommercialConfigs] = useState<ProjectCommercialConfigRow[]>(
+    initialProject?.commercial_configs || []
   );
 
   // 5. Project-Level Pricing Reference
@@ -394,6 +397,10 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
   const [error, setError] = useState<string | null>(null);
 
   const subtypeChoices = PROJECT_SUBTYPES_BY_TYPE[projectType];
+  const commercialSubtypeChoices = useMemo<ProjectSubType[]>(
+    () => (commercialSubtypes.length > 0 ? commercialSubtypes : PROJECT_SUBTYPES_BY_TYPE.Commercial),
+    [commercialSubtypes]
+  );
   const isBungalowOrWeekend =
     projectType === 'Residential' &&
     (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes');
@@ -404,6 +411,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
         projectName.trim() &&
           developerName.trim() &&
           locality.trim() &&
+          (projectType !== 'Commercial' || commercialSubtypes.length > 0) &&
           (projectStatus === 'Ready to Move' || possessionDate) &&
           (!reraRegistered || reraNumber.trim())
       ),
@@ -412,14 +420,8 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       4:
         apartmentConfigs.length > 0 ||
         showroomConfigs.length > 0 ||
-        Boolean(
-          minPlotArea ||
-            maxPlotArea ||
-            minConstructionArea ||
-            maxConstructionArea ||
-            commercialMinSize ||
-            commercialMaxSize
-        ),
+        commercialConfigs.length > 0 ||
+        Boolean(minPlotArea || maxPlotArea || minConstructionArea || maxConstructionArea),
       5: residentialPricing.length > 0 || commercialPricing.length > 0 || otherCharges.length > 0,
       6: Boolean(
         images.length > 0 ||
@@ -433,6 +435,8 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       projectName,
       developerName,
       locality,
+      projectType,
+      commercialSubtypes.length,
       projectStatus,
       possessionDate,
       reraRegistered,
@@ -441,12 +445,11 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
       developerContacts,
       apartmentConfigs.length,
       showroomConfigs.length,
+      commercialConfigs.length,
       minPlotArea,
       maxPlotArea,
       minConstructionArea,
       maxConstructionArea,
-      commercialMinSize,
-      commercialMaxSize,
       residentialPricing.length,
       commercialPricing.length,
       otherCharges.length,
@@ -458,9 +461,13 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
 
   const handleProjectTypeChange = (nextType: ProjectType) => {
     setProjectType(nextType);
-    const validSubtypes = PROJECT_SUBTYPES_BY_TYPE[nextType];
-    if (!validSubtypes.includes(propertySubtype)) {
-      setPropertySubtype(validSubtypes[0]);
+    if (nextType === 'Commercial') {
+      setCommercialSubtypes((prev) => (prev.length > 0 ? prev : ['Offices']));
+    } else {
+      const validSubtypes = PROJECT_SUBTYPES_BY_TYPE[nextType];
+      if (!validSubtypes.includes(propertySubtype)) {
+        setPropertySubtype(validSubtypes[0]);
+      }
     }
   };
 
@@ -482,10 +489,16 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     return list;
   }, [localityOptions, localityFilter, locality]);
 
-  const commercialFloorRange = useMemo(
-    () => getFloorRangeList(commercialFloorFrom, commercialFloorTo),
-    [commercialFloorFrom, commercialFloorTo]
-  );
+  const commercialFloorRange = useMemo(() => {
+    const set = new Set<string>();
+    for (const cfg of commercialConfigs) {
+      for (const fl of getFloorRangeList(cfg.floor_from, cfg.floor_to)) {
+        set.add(fl);
+      }
+    }
+    if (set.size === 0) return COMMERCIAL_FLOOR_OPTIONS;
+    return COMMERCIAL_FLOOR_OPTIONS.filter((fl) => set.has(fl));
+  }, [commercialConfigs]);
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
@@ -639,6 +652,9 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
 
     if (!projectName.trim()) return failAtSection(1, 'Project Name is mandatory.');
     if (!developerName.trim()) return failAtSection(1, 'Developer Name is mandatory.');
+    if (projectType === 'Commercial' && commercialSubtypes.length === 0) {
+      return failAtSection(1, 'Select at least one Commercial Property Sub Type.');
+    }
     if (!locality.trim()) return failAtSection(1, 'Project Location (Locality) is mandatory.');
     if (projectStatus !== 'Ready to Move' && !possessionDate) {
       return failAtSection(1, `Possession Date is mandatory when Project Status is ${projectStatus}.`);
@@ -749,14 +765,29 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     }
 
     if (projectType === 'Commercial') {
-      if (commercialMinSize !== '' && (!Number.isFinite(Number(commercialMinSize)) || Number(commercialMinSize) < 0)) {
-        return failAtSection(4, 'Commercial Minimum Size cannot be negative.');
-      }
-      if (commercialMaxSize !== '' && (!Number.isFinite(Number(commercialMaxSize)) || Number(commercialMaxSize) < 0)) {
-        return failAtSection(4, 'Commercial Maximum Size cannot be negative.');
-      }
-      if (commercialMinSize !== '' && commercialMaxSize !== '' && Number(commercialMinSize) > Number(commercialMaxSize)) {
-        return failAtSection(4, 'Commercial Minimum Size cannot exceed Maximum Size.');
+      for (const cc of commercialConfigs) {
+        const hasAnyValue =
+          cc.min_size !== null ||
+          cc.max_size !== null ||
+          Boolean(cc.subtype.trim()) ||
+          Boolean(cc.floor_from.trim()) ||
+          Boolean(cc.floor_to.trim());
+        if (!hasAnyValue) continue;
+        if (!cc.subtype.trim()) {
+          return failAtSection(4, 'Sub Type is required in Commercial Configuration rows.');
+        }
+        if (!cc.floor_from.trim() || !cc.floor_to.trim()) {
+          return failAtSection(4, `Floor Range From and To are required for ${cc.subtype}.`);
+        }
+        if (
+          (cc.min_size !== null && cc.min_size < 0) ||
+          (cc.max_size !== null && cc.max_size < 0)
+        ) {
+          return failAtSection(4, `Commercial sizes cannot be negative (${cc.subtype}).`);
+        }
+        if (cc.min_size !== null && cc.max_size !== null && cc.min_size > cc.max_size) {
+          return failAtSection(4, `Commercial Minimum Size cannot exceed Maximum Size (${cc.subtype}).`);
+        }
       }
     }
 
@@ -808,19 +839,37 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
 
     if (projectType === 'Commercial') {
       for (const cp of commercialPricing) {
-        if (!cp.floor.trim() && cp.min_size === null && cp.max_size === null && cp.rate === null) continue;
-        if (!cp.floor.trim()) {
-          return failAtSection(5, 'Floor is required in Commercial Floor Pricing rows.');
+        if (
+          !cp.subtype.trim() &&
+          !cp.floor_from.trim() &&
+          !cp.floor_to.trim() &&
+          cp.min_size === null &&
+          cp.max_size === null &&
+          cp.rate === null
+        ) {
+          continue;
+        }
+        if (!cp.subtype.trim()) {
+          return failAtSection(5, 'Sub Type is required in Commercial Pricing rows.');
+        }
+        if (!cp.floor_from.trim() || !cp.floor_to.trim()) {
+          return failAtSection(5, `Floor Range From and To are required in Commercial Pricing (${cp.subtype}).`);
         }
         if (
           (cp.min_size !== null && cp.min_size < 0) ||
           (cp.max_size !== null && cp.max_size < 0) ||
           (cp.rate !== null && cp.rate < 0)
         ) {
-          return failAtSection(5, `Size and Rate cannot be negative on ${cp.floor}.`);
+          return failAtSection(
+            5,
+            `Size and Rate cannot be negative (${cp.subtype} · ${cp.floor_from} – ${cp.floor_to}).`
+          );
         }
         if (cp.min_size !== null && cp.max_size !== null && cp.min_size > cp.max_size) {
-          return failAtSection(5, `Min Size cannot exceed Max Size on ${cp.floor}.`);
+          return failAtSection(
+            5,
+            `Min Size cannot exceed Max Size (${cp.subtype} · ${cp.floor_from} – ${cp.floor_to}).`
+          );
         }
       }
     }
@@ -834,13 +883,22 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
     savingRef.current = true;
     setSaving(true);
     try {
+      const commercialMinSizes = commercialConfigs
+        .map((c) => c.min_size)
+        .filter((n): n is number => n !== null && Number.isFinite(n));
+      const commercialMaxSizes = commercialConfigs
+        .map((c) => c.max_size)
+        .filter((n): n is number => n !== null && Number.isFinite(n));
+
       const payload: Record<string, unknown> = {
         project_name: projectName.trim(),
         developer_name: developerName.trim(),
         project_land_area: landArea ? Number(landArea) : null,
         project_land_area_uom: landArea ? landAreaUom : null,
         project_type: projectType,
-        property_subtype: propertySubtype,
+        property_subtype:
+          projectType === 'Commercial' ? formatCommercialSubtypes(commercialSubtypes) : propertySubtype,
+        ...(projectType === 'Commercial' ? { property_subtypes: commercialSubtypes } : {}),
         apartment_category:
           projectType === 'Residential' && propertySubtype === 'Apartments' ? apartmentCategory : null,
         project_status: projectStatus,
@@ -867,6 +925,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           apartmentCategory === 'Apartments with Showrooms'
             ? showroomConfigs
             : [],
+        commercial_configs: projectType === 'Commercial' ? commercialConfigs : [],
         construction_compulsory:
           projectType === 'Residential' &&
           (propertySubtype === 'Bungalows' || propertySubtype === 'Weekend Homes')
@@ -883,14 +942,18 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
           constructionCompulsory && (minConstructionArea || maxConstructionArea) ? constructionAreaUom : null,
         bhk_range_min: constructionCompulsory && bhkRangeMin ? bhkRangeMin : null,
         bhk_range_max: constructionCompulsory && bhkRangeMax ? bhkRangeMax : null,
-        commercial_floor_from: projectType === 'Commercial' ? commercialFloorFrom : null,
-        commercial_floor_to: projectType === 'Commercial' ? commercialFloorTo : null,
-        commercial_min_size: projectType === 'Commercial' && commercialMinSize ? Number(commercialMinSize) : null,
-        commercial_max_size: projectType === 'Commercial' && commercialMaxSize ? Number(commercialMaxSize) : null,
+        commercial_floor_from:
+          projectType === 'Commercial' && commercialConfigs[0] ? commercialConfigs[0].floor_from : null,
+        commercial_floor_to:
+          projectType === 'Commercial' && commercialConfigs[0] ? commercialConfigs[0].floor_to : null,
+        commercial_min_size:
+          projectType === 'Commercial' && commercialMinSizes.length > 0 ? Math.min(...commercialMinSizes) : null,
+        commercial_max_size:
+          projectType === 'Commercial' && commercialMaxSizes.length > 0 ? Math.max(...commercialMaxSizes) : null,
         commercial_size_type:
-          projectType === 'Commercial' && (commercialMinSize || commercialMaxSize) ? commercialSizeType : null,
+          projectType === 'Commercial' && commercialConfigs[0] ? commercialConfigs[0].size_type : null,
         commercial_size_uom:
-          projectType === 'Commercial' && (commercialMinSize || commercialMaxSize) ? commercialSizeUom : null,
+          projectType === 'Commercial' && commercialConfigs[0] ? commercialConfigs[0].uom : null,
         residential_pricing: projectType === 'Residential' ? residentialPricing : [],
         commercial_pricing: projectType === 'Commercial' ? commercialPricing : [],
         other_charges: otherCharges.filter((oc) => oc.rate !== null || (oc.notes && oc.notes.trim().length > 0)),
@@ -1233,18 +1296,62 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
               </div>
 
               <div>
-                <label className={labelCls}>Property Sub Type *</label>
-                <select
-                  value={propertySubtype}
-                  onChange={(e) => setPropertySubtype(e.target.value as ProjectSubType)}
-                  className={inputCls}
-                >
-                  {subtypeChoices.map((sub) => (
-                    <option key={sub} value={sub}>
-                      {sub}
-                    </option>
-                  ))}
-                </select>
+                <label className={labelCls}>
+                  Property Sub Type * {projectType === 'Commercial' ? '(Multi-Select)' : ''}
+                </label>
+                {projectType === 'Commercial' ? (
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap gap-1.5">
+                      {PROJECT_SUBTYPES_BY_TYPE.Commercial.map((sub) => {
+                        const checked = commercialSubtypes.includes(sub);
+                        return (
+                          <button
+                            key={sub}
+                            type="button"
+                            onClick={() =>
+                              setCommercialSubtypes((prev) =>
+                                prev.includes(sub) ? prev.filter((item) => item !== sub) : [...prev, sub]
+                              )
+                            }
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                              checked
+                                ? 'border-[#16273A] bg-[#16273A] text-white dark:border-[#C99B56] dark:bg-[#C99B56] dark:text-[#16273A]'
+                                : 'border-[#E2E8F0] bg-white text-[#525252] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-[#A3A3A3]'
+                            }`}
+                          >
+                            <span
+                              className={`inline-flex h-3.5 w-3.5 items-center justify-center rounded border text-[10px] ${
+                                checked
+                                  ? 'border-white/70 bg-white/20 text-white dark:border-[#16273A]/50 dark:bg-[#16273A]/15 dark:text-[#16273A]'
+                                  : 'border-[#CBD5E1] dark:border-[#334155]'
+                              }`}
+                            >
+                              {checked ? '✓' : ''}
+                            </span>
+                            {sub}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {commercialSubtypes.length === 0 && (
+                      <p className="text-[10px] font-medium text-red-600 dark:text-red-400">
+                        Select at least one commercial sub type.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <select
+                    value={propertySubtype}
+                    onChange={(e) => setPropertySubtype(e.target.value as ProjectSubType)}
+                    className={inputCls}
+                  >
+                    {subtypeChoices.map((sub) => (
+                      <option key={sub} value={sub}>
+                        {sub}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               {projectType === 'Residential' && propertySubtype === 'Apartments' && (
@@ -1299,8 +1406,9 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                     type="date"
                     value={possessionDate}
                     onChange={(e) => setPossessionDate(e.target.value)}
+                    onClick={openDatePickerOnClick}
                     required
-                    className={inputCls}
+                    className={`${inputCls} cursor-pointer`}
                   />
                 </div>
               )}
@@ -1758,7 +1866,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             terrace_area: null,
                             terrace_uom: null,
                             size: 0,
-                            size_type: 'Carpet',
+                            size_type: 'Super Buildup',
                             uom: 'Sq. Ft.',
                           },
                         ])
@@ -1954,7 +2062,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               </td>
                               <td className="p-2">
                                 <select
-                                  value={row.size_type || 'Carpet'}
+                                  value={row.size_type || 'Super Buildup'}
                                   onChange={(e) =>
                                     setApartmentConfigs((prev) =>
                                       prev.map((r, i) =>
@@ -2032,7 +2140,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               block: 'A',
                               floor: 'Ground Floor',
                               size: 0,
-                              size_type: 'Carpet',
+                              size_type: 'Super Buildup',
                               uom: 'Sq. Ft.',
                             },
                           ])
@@ -2110,7 +2218,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                 </td>
                                 <td className="p-2">
                                   <select
-                                    value={row.size_type || 'Carpet'}
+                                    value={row.size_type || 'Super Buildup'}
                                     onChange={(e) =>
                                       setShowroomConfigs((prev) =>
                                         prev.map((r, i) =>
@@ -2327,87 +2435,206 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
               )}
 
             {projectType === 'Commercial' && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
-                <div>
-                  <label className={labelCls}>Floor Range From</label>
-                  <select
-                    value={commercialFloorFrom}
-                    onChange={(e) => setCommercialFloorFrom(e.target.value)}
-                    className={inputCls}
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-semibold text-[#16273A] dark:text-white">
+                      Commercial Configurations & Size Table (Optional)
+                    </div>
+                    <div className="text-[11px] text-[#737373]">
+                      Add multiple rows for different subtypes (Offices, Showrooms, Corporate Houses), floor ranges, and sizes.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCommercialConfigs((prev) => [
+                        ...prev,
+                        {
+                          id: nextDraftId('cc'),
+                          subtype: commercialSubtypeChoices[0] || 'Offices',
+                          floor_from: 'Ground Floor',
+                          floor_to: '10th Floor',
+                          min_size: null,
+                          max_size: null,
+                          size_type: 'Super Buildup',
+                          uom: 'Sq. Ft.',
+                        },
+                      ])
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
                   >
-                    {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
-                      <option key={fl} value={fl}>
-                        {fl}
-                      </option>
-                    ))}
-                  </select>
+                    <Plus className="h-3.5 w-3.5" /> Add Commercial Row
+                  </button>
                 </div>
-                <div>
-                  <label className={labelCls}>Floor Range To</label>
-                  <select
-                    value={commercialFloorTo}
-                    onChange={(e) => setCommercialFloorTo(e.target.value)}
-                    className={inputCls}
-                  >
-                    {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
-                      <option key={fl} value={fl}>
-                        {fl}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls}>Minimum Size</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={commercialMinSize}
-                    onChange={(e) => setCommercialMinSize(e.target.value)}
-                    placeholder="e.g. 500"
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Maximum Size</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={commercialMaxSize}
-                    onChange={(e) => setCommercialMaxSize(e.target.value)}
-                    placeholder="e.g. 12000"
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Carpet / Super Buildup</label>
-                  <select
-                    value={commercialSizeType}
-                    onChange={(e) => setCommercialSizeType(e.target.value as InventorySizeType)}
-                    className={inputCls}
-                  >
-                    {INVENTORY_SIZE_TYPES.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className={labelCls}>Size UOM</label>
-                  <select
-                    value={commercialSizeUom}
-                    onChange={(e) => setCommercialSizeUom(e.target.value as InventoryAreaUom)}
-                    className={inputCls}
-                  >
-                    {INVENTORY_AREA_UOMS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+
+                {commercialConfigs.length === 0 ? (
+                  <p className="text-xs text-[#737373]">
+                    No commercial configuration rows added yet. Click &quot;Add Commercial Row&quot; to specify sizes by subtype &amp; floor range.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
+                    <table className="min-w-full text-xs">
+                      <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
+                        <tr>
+                          <th className="px-3 py-2 text-left min-w-[145px]">Sub Type *</th>
+                          <th className="px-3 py-2 text-left min-w-[130px]">Floor Range From *</th>
+                          <th className="px-3 py-2 text-left min-w-[130px]">Floor Range To *</th>
+                          <th className="px-3 py-2 text-left min-w-[100px]">Min Size</th>
+                          <th className="px-3 py-2 text-left min-w-[100px]">Max Size</th>
+                          <th className="px-3 py-2 text-left min-w-[140px]">Carpet / Super Buildup</th>
+                          <th className="px-3 py-2 text-left min-w-[105px]">Size UOM</th>
+                          <th className="px-2 py-2" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                        {commercialConfigs.map((row, idx) => {
+                          const rowSubtypeOptions = commercialSubtypeChoices.includes(row.subtype as ProjectSubType)
+                            ? commercialSubtypeChoices
+                            : [row.subtype as ProjectSubType, ...commercialSubtypeChoices].filter(Boolean);
+                          return (
+                            <tr key={row.id}>
+                              <td className="p-2">
+                                <select
+                                  value={row.subtype}
+                                  onChange={(e) =>
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, subtype: e.target.value } : r))
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {rowSubtypeOptions.map((sub) => (
+                                    <option key={sub} value={sub}>
+                                      {sub}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={row.floor_from}
+                                  onChange={(e) =>
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, floor_from: e.target.value } : r))
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
+                                    <option key={fl} value={fl}>
+                                      {fl}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={row.floor_to}
+                                  onChange={(e) =>
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, floor_to: e.target.value } : r))
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
+                                    <option key={fl} value={fl}>
+                                      {fl}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="p-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.min_size ?? ''}
+                                  onChange={(e) =>
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, min_size: parseOptionalNumberInput(e.target.value) } : r
+                                      )
+                                    )
+                                  }
+                                  placeholder="e.g. 500"
+                                  className={inputCls}
+                                />
+                              </td>
+                              <td className="p-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.max_size ?? ''}
+                                  onChange={(e) =>
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, max_size: parseOptionalNumberInput(e.target.value) } : r
+                                      )
+                                    )
+                                  }
+                                  placeholder="e.g. 12000"
+                                  className={inputCls}
+                                />
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={row.size_type || 'Super Buildup'}
+                                  onChange={(e) =>
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, size_type: e.target.value as InventorySizeType } : r
+                                      )
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {INVENTORY_SIZE_TYPES.map((st) => (
+                                    <option key={st} value={st}>
+                                      {st}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="p-2">
+                                <select
+                                  value={row.uom}
+                                  onChange={(e) =>
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, uom: e.target.value as InventoryAreaUom } : r
+                                      )
+                                    )
+                                  }
+                                  className={inputCls}
+                                >
+                                  {INVENTORY_AREA_UOMS.map((u) => (
+                                    <option key={u} value={u}>
+                                      {u}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="p-2 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setCommercialConfigs((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -2458,24 +2685,30 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
               ) : (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const seed = commercialConfigs[0];
                     setCommercialPricing((prev) => [
                       ...prev,
                       {
                         id: nextDraftId('cp'),
-                        floor: commercialFloorRange[0] || 'Ground Floor',
-                        min_size: commercialMinSize ? Number(commercialMinSize) : null,
-                        max_size: commercialMaxSize ? Number(commercialMaxSize) : null,
-                        size_type: commercialSizeType,
-                        uom: commercialSizeUom,
+                        subtype: seed?.subtype || commercialSubtypeChoices[0] || 'Offices',
+                        floor_from: seed?.floor_from || commercialFloorRange[0] || 'Ground Floor',
+                        floor_to:
+                          seed?.floor_to ||
+                          commercialFloorRange[commercialFloorRange.length - 1] ||
+                          '10th Floor',
+                        min_size: seed?.min_size ?? null,
+                        max_size: seed?.max_size ?? null,
+                        size_type: seed?.size_type || 'Super Buildup',
+                        uom: seed?.uom || 'Sq. Ft.',
                         rate: null,
                         rate_uom: 'Per Sq. Ft.',
                       },
-                    ])
-                  }
+                    ]);
+                  }}
                   className="inline-flex items-center gap-1 rounded-lg border border-[#E2E8F0] px-2.5 py-1 text-[11px] font-semibold text-[#16273A] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#C99B56]"
                 >
-                  <Plus className="h-3.5 w-3.5" /> Add Floor Pricing Row
+                  <Plus className="h-3.5 w-3.5" /> Add Commercial Pricing Row
                 </button>
               )}
             </div>
@@ -2531,7 +2764,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                         config_id: r.config_id || apartmentConfigs[0]?.id || null,
                                         bhk: r.bhk || apartmentConfigs[0]?.bhk || bhkOptions[0]?.name || '3 BHK',
                                         configured_size: r.configured_size ?? apartmentConfigs[0]?.size ?? null,
-                                        size_type: r.size_type || apartmentConfigs[0]?.size_type || 'Carpet',
+                                        size_type: r.size_type || apartmentConfigs[0]?.size_type || 'Super Buildup',
                                         size_uom: r.size_uom || apartmentConfigs[0]?.uom || 'Sq. Ft.',
                                         unit_price_type: r.unit_price_type || 'Basic Price',
                                       }
@@ -2660,7 +2893,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                               config_id: cfg ? cfg.id : null,
                                               bhk: cfg ? cfg.bhk : r.bhk,
                                               configured_size: cfg ? cfg.size : r.configured_size,
-                                              size_type: cfg ? cfg.size_type || 'Carpet' : r.size_type,
+                                              size_type: cfg ? cfg.size_type || 'Super Buildup' : r.size_type,
                                               size_uom: cfg ? cfg.uom : r.size_uom,
                                             }
                                           : r
@@ -2741,7 +2974,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                   className={`${inputCls} flex-1 min-w-0`}
                                 />
                                 <select
-                                  value={row.size_type || 'Carpet'}
+                                  value={row.size_type || 'Super Buildup'}
                                   onChange={(e) =>
                                     setResidentialPricing((prev) =>
                                       prev.map((r, i) =>
@@ -2841,165 +3074,214 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                 </div>
               )
             ) : commercialPricing.length === 0 ? (
-              <p className="text-xs text-[#737373]">No floor-wise commercial pricing rows added.</p>
+              <p className="text-xs text-[#737373]">No commercial pricing rows added.</p>
             ) : (
               <div className="overflow-x-auto border border-[#E2E8F0] rounded-xl dark:border-[#1E3349]">
                 <table className="min-w-full text-xs">
                   <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
                     <tr>
-                      <th className="px-3 py-2 text-left">Floor *</th>
-                      <th className="px-3 py-2 text-left">Min Size</th>
-                      <th className="px-3 py-2 text-left">Max Size</th>
-                      <th className="px-3 py-2 text-left">Carpet / Super Buildup</th>
-                      <th className="px-3 py-2 text-left">Size UOM</th>
-                      <th className="px-3 py-2 text-left">Rate (₹)</th>
-                      <th className="px-3 py-2 text-left">Rate UOM</th>
+                      <th className="px-3 py-2 text-left min-w-[140px]">Sub Type *</th>
+                      <th className="px-3 py-2 text-left min-w-[125px]">Floor From *</th>
+                      <th className="px-3 py-2 text-left min-w-[125px]">Floor To *</th>
+                      <th className="px-3 py-2 text-left min-w-[95px]">Min Size</th>
+                      <th className="px-3 py-2 text-left min-w-[95px]">Max Size</th>
+                      <th className="px-3 py-2 text-left min-w-[135px]">Carpet / Super Buildup</th>
+                      <th className="px-3 py-2 text-left min-w-[100px]">Size UOM</th>
+                      <th className="px-3 py-2 text-left min-w-[105px]">Rate (₹)</th>
+                      <th className="px-3 py-2 text-left min-w-[120px]">Rate UOM</th>
                       <th className="px-2 py-2" />
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
-                    {commercialPricing.map((row, idx) => (
-                      <tr key={row.id}>
-                        <td className="p-2">
-                          <select
-                            value={row.floor}
-                            onChange={(e) =>
-                              setCommercialPricing((prev) =>
-                                prev.map((r, i) => (i === idx ? { ...r, floor: e.target.value } : r))
-                              )
-                            }
-                            className={inputCls}
-                          >
-                            {(commercialFloorRange.length > 0 ? commercialFloorRange : COMMERCIAL_FLOOR_OPTIONS).map(
-                              (fl) => (
+                    {commercialPricing.map((row, idx) => {
+                      const rowSubtypeOptions = commercialSubtypeChoices.includes(row.subtype as ProjectSubType)
+                        ? commercialSubtypeChoices
+                        : [row.subtype as ProjectSubType, ...commercialSubtypeChoices].filter(Boolean);
+                      const floorChoices =
+                        commercialConfigs.length > 0 ? commercialFloorRange : COMMERCIAL_FLOOR_OPTIONS;
+                      const fromChoices =
+                        row.floor_from && !floorChoices.includes(row.floor_from)
+                          ? [row.floor_from, ...floorChoices]
+                          : floorChoices;
+                      const toChoices =
+                        row.floor_to && !floorChoices.includes(row.floor_to)
+                          ? [row.floor_to, ...floorChoices]
+                          : floorChoices;
+                      return (
+                        <tr key={row.id}>
+                          <td className="p-2">
+                            <select
+                              value={row.subtype}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, subtype: e.target.value } : r))
+                                )
+                              }
+                              className={inputCls}
+                            >
+                              {rowSubtypeOptions.map((sub) => (
+                                <option key={sub} value={sub}>
+                                  {sub}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <select
+                              value={row.floor_from}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, floor_from: e.target.value } : r))
+                                )
+                              }
+                              className={inputCls}
+                            >
+                              {fromChoices.map((fl) => (
                                 <option key={fl} value={fl}>
                                   {fl}
                                 </option>
-                              )
-                            )}
-                          </select>
-                        </td>
-                        <td className="p-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={row.min_size ?? ''}
-                            onChange={(e) =>
-                              setCommercialPricing((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, min_size: parseOptionalNumberInput(e.target.value) } : r
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <select
+                              value={row.floor_to}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) => (i === idx ? { ...r, floor_to: e.target.value } : r))
                                 )
-                              )
-                            }
-                            className={inputCls}
-                          />
-                        </td>
-                        <td className="p-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={row.max_size ?? ''}
-                            onChange={(e) =>
-                              setCommercialPricing((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, max_size: parseOptionalNumberInput(e.target.value) } : r
+                              }
+                              className={inputCls}
+                            >
+                              {toChoices.map((fl) => (
+                                <option key={fl} value={fl}>
+                                  {fl}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.min_size ?? ''}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, min_size: parseOptionalNumberInput(e.target.value) } : r
+                                  )
                                 )
-                              )
-                            }
-                            className={inputCls}
-                          />
-                        </td>
-                        <td className="p-2">
-                          <select
-                            value={row.size_type || 'Carpet'}
-                            onChange={(e) =>
-                              setCommercialPricing((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx
-                                    ? { ...r, size_type: e.target.value as InventorySizeType }
-                                    : r
+                              }
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.max_size ?? ''}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, max_size: parseOptionalNumberInput(e.target.value) } : r
+                                  )
                                 )
-                              )
-                            }
-                            className={inputCls}
-                          >
-                            {INVENTORY_SIZE_TYPES.map((st) => (
-                              <option key={st} value={st}>
-                                {st}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2">
-                          <select
-                            value={row.uom}
-                            onChange={(e) =>
-                              setCommercialPricing((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, uom: e.target.value as InventoryAreaUom } : r
+                              }
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="p-2">
+                            <select
+                              value={row.size_type || 'Super Buildup'}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx
+                                      ? { ...r, size_type: e.target.value as InventorySizeType }
+                                      : r
+                                  )
                                 )
-                              )
-                            }
-                            className={inputCls}
-                          >
-                            {INVENTORY_AREA_UOMS.map((u) => (
-                              <option key={u} value={u}>
-                                {u}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2">
-                          <input
-                            type="number"
-                            min="0"
-                            step="any"
-                            value={row.rate ?? ''}
-                            onChange={(e) =>
-                              setCommercialPricing((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, rate: parseOptionalNumberInput(e.target.value) } : r
+                              }
+                              className={inputCls}
+                            >
+                              {INVENTORY_SIZE_TYPES.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <select
+                              value={row.uom}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, uom: e.target.value as InventoryAreaUom } : r
+                                  )
                                 )
-                              )
-                            }
-                            placeholder="e.g. 9500"
-                            className={inputCls}
-                          />
-                        </td>
-                        <td className="p-2">
-                          <select
-                            value={row.rate_uom}
-                            onChange={(e) =>
-                              setCommercialPricing((prev) =>
-                                prev.map((r, i) =>
-                                  i === idx ? { ...r, rate_uom: e.target.value as InventoryRateUom } : r
+                              }
+                              className={inputCls}
+                            >
+                              {INVENTORY_AREA_UOMS.map((u) => (
+                                <option key={u} value={u}>
+                                  {u}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2">
+                            <input
+                              type="number"
+                              min="0"
+                              step="any"
+                              value={row.rate ?? ''}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, rate: parseOptionalNumberInput(e.target.value) } : r
+                                  )
                                 )
-                              )
-                            }
-                            className={inputCls}
-                          >
-                            {INVENTORY_RATE_UOMS.map((u) => (
-                              <option key={u} value={u}>
-                                {u}
-                              </option>
-                            ))}
-                          </select>
-                        </td>
-                        <td className="p-2 text-right">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setCommercialPricing((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
+                              }
+                              placeholder="e.g. 9500"
+                              className={inputCls}
+                            />
+                          </td>
+                          <td className="p-2">
+                            <select
+                              value={row.rate_uom}
+                              onChange={(e) =>
+                                setCommercialPricing((prev) =>
+                                  prev.map((r, i) =>
+                                    i === idx ? { ...r, rate_uom: e.target.value as InventoryRateUom } : r
+                                  )
+                                )
+                              }
+                              className={inputCls}
+                            >
+                              {INVENTORY_RATE_UOMS.map((u) => (
+                                <option key={u} value={u}>
+                                  {u}
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td className="p-2 text-right">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCommercialPricing((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -3026,7 +3308,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                         charge_type: 'Other Charges',
                         rate: null,
                         uom: 'Per Sq. Ft.',
-                        size_type: null,
+                        size_type: 'Super Buildup',
                         notes: null,
                       },
                     ])

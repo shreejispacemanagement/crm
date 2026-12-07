@@ -26,6 +26,7 @@ import {
   getMobileValidationError,
   getSubtypeAreaMode,
   handleMobileFieldChange,
+  openDatePickerOnClick,
   sanitizeIndianMobileInput,
 } from '../lib/api.ts';
 import {
@@ -1523,7 +1524,8 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
                     required
                     value={actDate}
                     onChange={(e) => setActDate(e.target.value)}
-                    className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                    onClick={openDatePickerOnClick}
+                    className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
                   />
                   <input
                     type="time"
@@ -1714,7 +1716,8 @@ export const LeadDetailView: React.FC<LeadDetailViewProps> = ({
                     required
                     value={reschedDate}
                     onChange={(e) => setReschedDate(e.target.value)}
-                    className="rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
+                    onClick={openDatePickerOnClick}
+                    className="cursor-pointer rounded border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs dark:border-[#1E3349] dark:bg-[#121E2C] dark:text-white"
                   />
                   <input
                     type="time"

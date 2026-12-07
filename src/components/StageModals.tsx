@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import React, { useState } from 'react';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, openDatePickerOnClick } from '../lib/api.ts';
 import type { LeadRecord, MasterItem, UserProfile } from '../types.ts';
 
 interface BookingModalProps {
@@ -115,7 +115,8 @@ export const BookingModal: React.FC<BookingModalProps> = ({ lead, targetStageNam
                 required
                 value={bookingDate}
                 onChange={(e) => setBookingDate(e.target.value)}
-                className="w-full rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+                onClick={openDatePickerOnClick}
+                className="w-full cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-3 py-2 text-sm dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
               />
             </div>
             <div>

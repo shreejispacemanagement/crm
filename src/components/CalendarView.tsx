@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import { apiFetch } from '../lib/api.ts';
+import { apiFetch, openDatePickerOnClick } from '../lib/api.ts';
 import type { ActivityRecord, UserProfile } from '../types.ts';
 
 interface CalendarViewProps {
@@ -128,7 +128,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({ user, users, onOpenL
             type="date"
             value={cursorDate}
             onChange={(e) => setCursorDate(e.target.value || new Date().toISOString().slice(0, 10))}
-            className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-mono-tabular dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
+            onClick={openDatePickerOnClick}
+            className="cursor-pointer rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-1.5 text-xs font-mono-tabular dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
           />
           <button
             type="button"

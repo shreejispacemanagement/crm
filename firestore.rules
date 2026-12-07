@@ -504,7 +504,7 @@ service cloud.firestore {
           'building_age', 'rera_registered', 'rera_number', 'loading_factor',
           'total_phases', 'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
           'architect_names', 'locality',
-          'google_map_location', 'developer_contacts', 'apartment_configs', 'showroom_configs',
+          'google_map_location', 'developer_contacts', 'apartment_configs', 'showroom_configs', 'commercial_configs',
           'construction_compulsory', 'min_plot_area', 'max_plot_area', 'plot_area_uom',
           'min_construction_area', 'max_construction_area', 'construction_size_type', 'construction_area_uom',
           'bhk_range_min', 'bhk_range_max', 'commercial_floor_from', 'commercial_floor_to',
@@ -538,7 +538,7 @@ service cloud.firestore {
         && isOptionalNumber(data, 'project_land_area')
         && (!('project_land_area_uom' in data) || data.project_land_area_uom == null || data.project_land_area_uom in ['Sq. Ft.', 'Sq. Meter', 'Sq. Yard'])
         && data.project_type in ['Residential', 'Commercial']
-        && data.property_subtype in ['Apartments', 'Bungalows', 'Weekend Homes', 'Offices', 'Showrooms', 'Corporate Houses']
+        && data.property_subtype is string && data.property_subtype.size() >= 1 && data.property_subtype.size() <= 120
         && (!('apartment_category' in data) || data.apartment_category == null || data.apartment_category in ['Exclusive Apartments', 'Apartments with Showrooms'])
         && data.project_status in ['Ready to Move', 'Under Construction', 'Pre Launch']
         && isOptionalString(data, 'possession_date', 30)
@@ -558,6 +558,7 @@ service cloud.firestore {
         && isOptionalMapList(data, 'developer_contacts', 0, 20)
         && isOptionalMapList(data, 'apartment_configs', 0, 100)
         && isOptionalMapList(data, 'showroom_configs', 0, 100)
+        && isOptionalMapList(data, 'commercial_configs', 0, 100)
         && (!('construction_compulsory' in data) || data.construction_compulsory == null || data.construction_compulsory is bool)
         && isOptionalNumber(data, 'min_plot_area')
         && isOptionalNumber(data, 'max_plot_area')
@@ -1117,7 +1118,7 @@ service cloud.firestore {
               'possession_date', 'building_age', 'rera_registered', 'rera_number', 'loading_factor',
               'total_phases', 'total_towers', 'total_blocks', 'total_floors', 'total_units', 'basement_floors',
               'architect_names', 'locality', 'google_map_location', 'developer_contacts',
-              'apartment_configs', 'showroom_configs', 'construction_compulsory', 'min_plot_area',
+              'apartment_configs', 'showroom_configs', 'commercial_configs', 'construction_compulsory', 'min_plot_area',
               'max_plot_area', 'plot_area_uom', 'min_construction_area', 'max_construction_area',
               'construction_size_type', 'construction_area_uom', 'bhk_range_min', 'bhk_range_max', 'commercial_floor_from',
               'commercial_floor_to', 'commercial_min_size', 'commercial_max_size',

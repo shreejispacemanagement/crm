@@ -265,12 +265,25 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           }${project.construction_size_type ? ` (${project.construction_size_type})` : ''}`.trim()
         );
       }
-    } else if (project.project_type === 'Commercial' && (project.commercial_min_size || project.commercial_max_size)) {
-      lines.push(
-        `Sizes: ${project.commercial_min_size ?? '—'}–${project.commercial_max_size ?? '—'} ${
-          project.commercial_size_uom || ''
-        }${project.commercial_size_type ? ` (${project.commercial_size_type})` : ''}`.trim()
-      );
+    } else if (project.project_type === 'Commercial') {
+      if (project.commercial_configs && project.commercial_configs.length > 0) {
+        const cfgSummary = project.commercial_configs
+          .map((c) => {
+            const range =
+              c.min_size != null || c.max_size != null
+                ? `${c.min_size ?? '—'}–${c.max_size ?? '—'} ${c.uom} (${c.size_type})`
+                : '';
+            return `${c.subtype} (${c.floor_from}–${c.floor_to})${range ? `: ${range}` : ''}`;
+          })
+          .join(' | ');
+        lines.push(`Configs: ${cfgSummary}`);
+      } else if (project.commercial_min_size || project.commercial_max_size) {
+        lines.push(
+          `Sizes: ${project.commercial_min_size ?? '—'}–${project.commercial_max_size ?? '—'} ${
+            project.commercial_size_uom || ''
+          }${project.commercial_size_type ? ` (${project.commercial_size_type})` : ''}`.trim()
+        );
+      }
     }
 
     if (project.residential_pricing.length > 0) {
@@ -798,21 +811,63 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
           )}
 
         {project.project_type === 'Commercial' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-            <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
-              <div className="text-[11px] text-[#737373]">Configured Floor Range</div>
-              <div className="mt-1 font-semibold">
-                {project.commercial_floor_from || '—'} to {project.commercial_floor_to || '—'}
-              </div>
+          <div className="border border-[#E2E8F0] rounded-xl overflow-hidden dark:border-[#1E3349]">
+            <div className="bg-[#F8FAFC] px-3.5 py-2 text-xs font-semibold text-[#16273A] dark:bg-[#0C141E] dark:text-white">
+              Commercial Configurations & Sizes ({project.commercial_configs.length})
             </div>
-            <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
-              <div className="text-[11px] text-[#737373]">Unit Size Range</div>
-              <div className="mt-1 font-semibold font-mono-tabular">
-                {project.commercial_min_size ?? '—'} – {project.commercial_max_size ?? '—'}{' '}
-                {project.commercial_size_uom || ''}
-                {project.commercial_size_type ? ` (${project.commercial_size_type})` : ''}
+            {project.commercial_configs.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="min-w-full text-xs">
+                  <thead className="border-b border-[#E2E8F0] text-[11px] text-[#737373] dark:border-[#1E3349]">
+                    <tr>
+                      <th className="px-3 py-2 text-left">Sub Type</th>
+                      <th className="px-3 py-2 text-left">Floor Range</th>
+                      <th className="px-3 py-2 text-left">Size Range</th>
+                      <th className="px-3 py-2 text-left">Size Type</th>
+                      <th className="px-3 py-2 text-left">UOM</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
+                    {project.commercial_configs.map((cfg) => (
+                      <tr key={cfg.id}>
+                        <td className="px-3 py-2 font-semibold text-[#16273A] dark:text-white">
+                          {cfg.subtype}
+                        </td>
+                        <td className="px-3 py-2">
+                          {cfg.floor_from} – {cfg.floor_to}
+                        </td>
+                        <td className="px-3 py-2 font-mono-tabular">
+                          {cfg.min_size != null || cfg.max_size != null
+                            ? `${cfg.min_size ?? '—'} – ${cfg.max_size ?? '—'}`
+                            : '—'}
+                        </td>
+                        <td className="px-3 py-2">{cfg.size_type || 'Super Buildup'}</td>
+                        <td className="px-3 py-2">{cfg.uom || 'Sq. Ft.'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </div>
+            ) : project.commercial_min_size || project.commercial_max_size || project.commercial_floor_from ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 text-xs">
+                <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+                  <div className="text-[11px] text-[#737373]">Configured Floor Range</div>
+                  <div className="mt-1 font-semibold">
+                    {project.commercial_floor_from || '—'} to {project.commercial_floor_to || '—'}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-[#E2E8F0] p-3 dark:border-[#1E3349]">
+                  <div className="text-[11px] text-[#737373]">Unit Size Range</div>
+                  <div className="mt-1 font-semibold font-mono-tabular">
+                    {project.commercial_min_size ?? '—'} – {project.commercial_max_size ?? '—'}{' '}
+                    {project.commercial_size_uom || ''}
+                    {project.commercial_size_type ? ` (${project.commercial_size_type})` : ''}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 text-xs text-[#737373]">No commercial configurations added.</div>
+            )}
           </div>
         )}
 
@@ -947,7 +1002,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                         <table className="min-w-full text-xs">
                           <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
                             <tr>
-                              <th className="px-3 py-2 text-left">Floor</th>
+                              <th className="px-3 py-2 text-left">Sub Type</th>
+                              <th className="px-3 py-2 text-left">Floor Range</th>
                               <th className="px-3 py-2 text-left">Size Range</th>
                               <th className="px-3 py-2 text-right">Reference Rate</th>
                             </tr>
@@ -955,7 +1011,12 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                           <tbody className="divide-y divide-[#E2E8F0] dark:divide-[#1E3349]">
                             {project.commercial_pricing.map((cp) => (
                               <tr key={cp.id}>
-                                <td className="px-3 py-2 font-medium">{cp.floor}</td>
+                                <td className="px-3 py-2 font-semibold text-[#16273A] dark:text-white">
+                                  {cp.subtype || 'Commercial'}
+                                </td>
+                                <td className="px-3 py-2 font-medium">
+                                  {cp.floor_from} – {cp.floor_to}
+                                </td>
                                 <td className="px-3 py-2 font-mono-tabular">
                                   {cp.min_size ?? '—'} – {cp.max_size ?? '—'} {cp.uom}
                                   {cp.size_type ? ` (${cp.size_type})` : ''}

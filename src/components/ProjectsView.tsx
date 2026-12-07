@@ -84,6 +84,19 @@ function getProjectQuickSummary(p: ProjectRecord): {
           ? `${lo.toLocaleString('en-IN')} ${uom}`
           : `${lo.toLocaleString('en-IN')}–${hi.toLocaleString('en-IN')} ${uom}`;
     }
+  } else if (p.commercial_configs && p.commercial_configs.length > 0) {
+    const mins = p.commercial_configs.map((c) => c.min_size).filter((n): n is number => n !== null && n > 0);
+    const maxs = p.commercial_configs.map((c) => c.max_size).filter((n): n is number => n !== null && n > 0);
+    const allSizes = [...mins, ...maxs];
+    if (allSizes.length > 0) {
+      const lo = Math.min(...allSizes);
+      const hi = Math.max(...allSizes);
+      const uom = p.commercial_configs[0].uom || 'Sq. Ft.';
+      sizeStr =
+        lo === hi
+          ? `${lo.toLocaleString('en-IN')} ${uom}`
+          : `${lo.toLocaleString('en-IN')}–${hi.toLocaleString('en-IN')} ${uom}`;
+    }
   } else if (p.commercial_min_size || p.commercial_max_size) {
     const lo = p.commercial_min_size || p.commercial_max_size || 0;
     const hi = p.commercial_max_size || lo;

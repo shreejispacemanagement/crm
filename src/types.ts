@@ -341,13 +341,33 @@ export type BuildingAgeOption =
   | '20+ Years';
 
 export const INVENTORY_AREA_UOMS: InventoryAreaUom[] = ['Sq. Ft.', 'Sq. Meter', 'Sq. Yard'];
-export const INVENTORY_SIZE_TYPES: InventorySizeType[] = ['Carpet', 'Super Buildup'];
+export const INVENTORY_SIZE_TYPES: InventorySizeType[] = ['Super Buildup', 'Carpet'];
 export const INVENTORY_RATE_UOMS: InventoryRateUom[] = ['Per Sq. Ft.', 'Per Sq. Yard', 'Per Sq. Meter'];
 
 export const PROJECT_SUBTYPES_BY_TYPE: Record<ProjectType, ProjectSubType[]> = {
   Residential: ['Apartments', 'Bungalows', 'Weekend Homes'],
   Commercial: ['Offices', 'Showrooms', 'Corporate Houses'],
 };
+
+export function parseCommercialSubtypes(raw: string | string[] | null | undefined): ProjectSubType[] {
+  const validCommercial = PROJECT_SUBTYPES_BY_TYPE.Commercial;
+  const parts = Array.isArray(raw)
+    ? raw.map((s) => String(s || '').trim())
+    : String(raw || '')
+        .split(',')
+        .map((s) => s.trim());
+  const set = new Set<ProjectSubType>();
+  for (const p of parts) {
+    if (validCommercial.includes(p as ProjectSubType)) {
+      set.add(p as ProjectSubType);
+    }
+  }
+  return validCommercial.filter((item) => set.has(item));
+}
+
+export function formatCommercialSubtypes(items: ProjectSubType[]): string {
+  return parseCommercialSubtypes(items).join(', ');
+}
 
 export const PROJECT_STATUS_OPTIONS: ProjectStatus[] = ['Ready to Move', 'Under Construction', 'Pre Launch'];
 
