@@ -1890,6 +1890,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                             <th className="px-3 py-2 text-left">Exact Size *</th>
                             <th className="px-3 py-2 text-left">Carpet / Super Built-Up *</th>
                             <th className="px-3 py-2 text-left">UOM *</th>
+                            <th className="px-3 py-2 text-left">Height (ft)</th>
                             <th className="px-2 py-2" />
                           </tr>
                         </thead>
@@ -2100,6 +2101,23 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                   ))}
                                 </select>
                               </td>
+                              <td className="p-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.height_ft ?? ''}
+                                  onChange={(e) =>
+                                    setApartmentConfigs((prev) =>
+                                      prev.map((r, i) =>
+                                        i === idx ? { ...r, height_ft: parseOptionalNumberInput(e.target.value) } : r
+                                      )
+                                    )
+                                  }
+                                  placeholder="e.g. 11"
+                                  className={inputCls}
+                                />
+                              </td>
                               <td className="p-2 text-right">
                                 <button
                                   type="button"
@@ -2163,6 +2181,7 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               <th className="px-3 py-2 text-left">Exact Size *</th>
                               <th className="px-3 py-2 text-left">Carpet / Super Built-Up *</th>
                               <th className="px-3 py-2 text-left">UOM *</th>
+                              <th className="px-3 py-2 text-left">Height (ft)</th>
                               <th className="px-2 py-2" />
                             </tr>
                           </thead>
@@ -2255,6 +2274,23 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                       </option>
                                     ))}
                                   </select>
+                                </td>
+                                <td className="p-2">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="any"
+                                    value={row.height_ft ?? ''}
+                                    onChange={(e) =>
+                                      setShowroomConfigs((prev) =>
+                                        prev.map((r, i) =>
+                                          i === idx ? { ...r, height_ft: parseOptionalNumberInput(e.target.value) } : r
+                                        )
+                                      )
+                                    }
+                                    placeholder="e.g. 14"
+                                    className={inputCls}
+                                  />
                                 </td>
                                 <td className="p-2 text-right">
                                   <button
@@ -2477,13 +2513,14 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                     <table className="min-w-full text-xs">
                       <thead className="bg-[#F8FAFC] dark:bg-[#0C141E] text-[11px] text-[#737373]">
                         <tr>
-                          <th className="px-3 py-2 text-left min-w-[145px]">Sub Type *</th>
-                          <th className="px-3 py-2 text-left min-w-[130px]">Floor Range From *</th>
-                          <th className="px-3 py-2 text-left min-w-[130px]">Floor Range To *</th>
-                          <th className="px-3 py-2 text-left min-w-[100px]">Min Size</th>
-                          <th className="px-3 py-2 text-left min-w-[100px]">Max Size</th>
-                          <th className="px-3 py-2 text-left min-w-[140px]">Carpet / Super Built-Up</th>
-                          <th className="px-3 py-2 text-left min-w-[105px]">Size UOM</th>
+                          <th className="px-3 py-2 text-left min-w-[135px]">Sub Type *</th>
+                          <th className="px-3 py-2 text-left min-w-[125px]">Floor From *</th>
+                          <th className="px-3 py-2 text-left min-w-[125px]">Floor To *</th>
+                          <th className="px-3 py-2 text-left min-w-[95px]">Min Size</th>
+                          <th className="px-3 py-2 text-left min-w-[95px]">Max Size</th>
+                          <th className="px-3 py-2 text-left min-w-[130px]">Carpet / Super Built-Up</th>
+                          <th className="px-3 py-2 text-left min-w-[95px]">Size UOM</th>
+                          <th className="px-3 py-2 text-left min-w-[90px]">Height (ft)</th>
                           <th className="px-2 py-2" />
                         </tr>
                       </thead>
@@ -2497,11 +2534,18 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               <td className="p-2">
                                 <select
                                   value={row.subtype}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const nextSub = e.target.value;
                                     setCommercialConfigs((prev) =>
-                                      prev.map((r, i) => (i === idx ? { ...r, subtype: e.target.value } : r))
-                                    )
-                                  }
+                                      prev.map((r, i) => (i === idx ? { ...r, subtype: nextSub } : r))
+                                    );
+                                    // Auto sync commercial pricing rows referencing this config
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) =>
+                                        cp.config_id === row.id ? { ...cp, subtype: nextSub } : cp
+                                      )
+                                    );
+                                  }}
                                   className={inputCls}
                                 >
                                   {rowSubtypeOptions.map((sub) => (
@@ -2514,11 +2558,15 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               <td className="p-2">
                                 <select
                                   value={row.floor_from}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const val = e.target.value;
                                     setCommercialConfigs((prev) =>
-                                      prev.map((r, i) => (i === idx ? { ...r, floor_from: e.target.value } : r))
-                                    )
-                                  }
+                                      prev.map((r, i) => (i === idx ? { ...r, floor_from: val } : r))
+                                    );
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) => (cp.config_id === row.id ? { ...cp, floor_from: val } : cp))
+                                    );
+                                  }}
                                   className={inputCls}
                                 >
                                   {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
@@ -2531,11 +2579,15 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               <td className="p-2">
                                 <select
                                   value={row.floor_to}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const val = e.target.value;
                                     setCommercialConfigs((prev) =>
-                                      prev.map((r, i) => (i === idx ? { ...r, floor_to: e.target.value } : r))
-                                    )
-                                  }
+                                      prev.map((r, i) => (i === idx ? { ...r, floor_to: val } : r))
+                                    );
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) => (cp.config_id === row.id ? { ...cp, floor_to: val } : cp))
+                                    );
+                                  }}
                                   className={inputCls}
                                 >
                                   {COMMERCIAL_FLOOR_OPTIONS.map((fl) => (
@@ -2551,13 +2603,15 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                   min="0"
                                   step="any"
                                   value={row.min_size ?? ''}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const val = parseOptionalNumberInput(e.target.value);
                                     setCommercialConfigs((prev) =>
-                                      prev.map((r, i) =>
-                                        i === idx ? { ...r, min_size: parseOptionalNumberInput(e.target.value) } : r
-                                      )
-                                    )
-                                  }
+                                      prev.map((r, i) => (i === idx ? { ...r, min_size: val } : r))
+                                    );
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) => (cp.config_id === row.id ? { ...cp, min_size: val } : cp))
+                                    );
+                                  }}
                                   placeholder="e.g. 500"
                                   className={inputCls}
                                 />
@@ -2568,13 +2622,15 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                   min="0"
                                   step="any"
                                   value={row.max_size ?? ''}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const val = parseOptionalNumberInput(e.target.value);
                                     setCommercialConfigs((prev) =>
-                                      prev.map((r, i) =>
-                                        i === idx ? { ...r, max_size: parseOptionalNumberInput(e.target.value) } : r
-                                      )
-                                    )
-                                  }
+                                      prev.map((r, i) => (i === idx ? { ...r, max_size: val } : r))
+                                    );
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) => (cp.config_id === row.id ? { ...cp, max_size: val } : cp))
+                                    );
+                                  }}
                                   placeholder="e.g. 12000"
                                   className={inputCls}
                                 />
@@ -2582,13 +2638,15 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               <td className="p-2">
                                 <select
                                   value={row.size_type || 'Super Built-Up'}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const val = e.target.value as InventorySizeType;
                                     setCommercialConfigs((prev) =>
-                                      prev.map((r, i) =>
-                                        i === idx ? { ...r, size_type: e.target.value as InventorySizeType } : r
-                                      )
-                                    )
-                                  }
+                                      prev.map((r, i) => (i === idx ? { ...r, size_type: val } : r))
+                                    );
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) => (cp.config_id === row.id ? { ...cp, size_type: val } : cp))
+                                    );
+                                  }}
                                   className={inputCls}
                                 >
                                   {INVENTORY_SIZE_TYPES.map((st) => (
@@ -2601,13 +2659,15 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                               <td className="p-2">
                                 <select
                                   value={row.uom}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const val = e.target.value as InventoryAreaUom;
                                     setCommercialConfigs((prev) =>
-                                      prev.map((r, i) =>
-                                        i === idx ? { ...r, uom: e.target.value as InventoryAreaUom } : r
-                                      )
-                                    )
-                                  }
+                                      prev.map((r, i) => (i === idx ? { ...r, uom: val } : r))
+                                    );
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) => (cp.config_id === row.id ? { ...cp, uom: val } : cp))
+                                    );
+                                  }}
                                   className={inputCls}
                                 >
                                   {INVENTORY_AREA_UOMS.map((u) => (
@@ -2617,12 +2677,32 @@ export const ProjectFormModal: React.FC<ProjectFormModalProps> = ({
                                   ))}
                                 </select>
                               </td>
+                              <td className="p-2">
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="any"
+                                  value={row.height_ft ?? ''}
+                                  onChange={(e) => {
+                                    const val = parseOptionalNumberInput(e.target.value);
+                                    setCommercialConfigs((prev) =>
+                                      prev.map((r, i) => (i === idx ? { ...r, height_ft: val } : r))
+                                    );
+                                    setCommercialPricing((prev) =>
+                                      prev.map((cp) => (cp.config_id === row.id ? { ...cp, height_ft: val } : cp))
+                                    );
+                                  }}
+                                  placeholder="e.g. 15"
+                                  className={inputCls}
+                                />
+                              </td>
                               <td className="p-2 text-right">
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setCommercialConfigs((prev) => prev.filter((_, i) => i !== idx))
-                                  }
+                                  onClick={() => {
+                                    setCommercialConfigs((prev) => prev.filter((_, i) => i !== idx));
+                                    setCommercialPricing((prev) => prev.filter((cp) => cp.config_id !== row.id));
+                                  }}
                                   className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />

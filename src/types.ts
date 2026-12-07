@@ -498,6 +498,7 @@ export interface ProjectApartmentConfigRow {
   size: number;
   size_type?: InventorySizeType | null;
   uom: InventoryAreaUom;
+  height_ft?: number | null;
 }
 
 export interface ProjectShowroomConfigRow {
@@ -507,6 +508,7 @@ export interface ProjectShowroomConfigRow {
   size: number;
   size_type?: InventorySizeType | null;
   uom: InventoryAreaUom;
+  height_ft?: number | null;
 }
 
 export interface ProjectResidentialPricingRow {
@@ -534,10 +536,12 @@ export interface ProjectCommercialConfigRow {
   max_size: number | null;
   size_type: InventorySizeType;
   uom: InventoryAreaUom;
+  height_ft?: number | null;
 }
 
 export interface ProjectCommercialPricingRow {
   id: string;
+  config_id?: string | null;
   subtype: string;
   floor_from: string;
   floor_to: string;
@@ -545,6 +549,7 @@ export interface ProjectCommercialPricingRow {
   max_size: number | null;
   size_type?: InventorySizeType | null;
   uom: InventoryAreaUom;
+  height_ft?: number | null;
   rate: number | null;
   rate_uom: InventoryRateUom;
 }
