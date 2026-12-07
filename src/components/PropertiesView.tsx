@@ -74,6 +74,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
   const [statusFilter, setStatusFilter] = useState('');
   const [subtypeFilter, setSubtypeFilter] = useState('');
   const [ownershipFilter, setOwnershipFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
   const [localityFilter, setLocalityFilter] = useState('');
   const [bhkFilter, setBhkFilter] = useState('');
   const [furnishingFilter, setFurnishingFilter] = useState('');
@@ -109,6 +110,14 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     [masters]
   );
 
+  const sourceOptions = useMemo(
+    () =>
+      masters
+        .filter((m) => m.category === 'lead_source' && m.is_active === 1)
+        .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name)),
+    [masters]
+  );
+
   const allSubtypes = useMemo(
     () => [...PROJECT_SUBTYPES_BY_TYPE.Residential, ...PROJECT_SUBTYPES_BY_TYPE.Commercial],
     []
@@ -128,6 +137,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
       if (statusFilter) qs.set('availability_status', statusFilter);
       if (subtypeFilter) qs.set('property_subtype', subtypeFilter);
       if (ownershipFilter) qs.set('ownership_type', ownershipFilter);
+      if (sourceFilter) qs.set('property_source', sourceFilter);
       if (localityFilter) qs.set('locality', localityFilter);
       if (bhkFilter) qs.set('bhk_config', bhkFilter);
       if (furnishingFilter) qs.set('furnishing_status', furnishingFilter);
@@ -155,6 +165,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     statusFilter,
     subtypeFilter,
     ownershipFilter,
+    sourceFilter,
     localityFilter,
     bhkFilter,
     furnishingFilter,
@@ -173,13 +184,14 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     let n = 0;
     if (subtypeFilter) n += 1;
     if (ownershipFilter) n += 1;
+    if (sourceFilter) n += 1;
     if (localityFilter) n += 1;
     if (bhkFilter) n += 1;
     if (furnishingFilter) n += 1;
     if (sizeMin.trim() || sizeMax.trim()) n += 1;
     if (budgetMin.trim() || budgetMax.trim()) n += 1;
     return n;
-  }, [subtypeFilter, ownershipFilter, localityFilter, bhkFilter, furnishingFilter, sizeMin, sizeMax, budgetMin, budgetMax]);
+  }, [subtypeFilter, ownershipFilter, sourceFilter, localityFilter, bhkFilter, furnishingFilter, sizeMin, sizeMax, budgetMin, budgetMax]);
 
   const activeChips = useMemo(() => {
     const chips: Array<{ key: string; label: string; clear: () => void }> = [];
@@ -191,6 +203,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     if (statusFilter) chips.push({ key: 'status', label: statusFilter, clear: () => setStatusFilter('') });
     if (subtypeFilter) chips.push({ key: 'subtype', label: subtypeFilter, clear: () => setSubtypeFilter('') });
     if (ownershipFilter) chips.push({ key: 'own', label: ownershipFilter, clear: () => setOwnershipFilter('') });
+    if (sourceFilter) chips.push({ key: 'src', label: `Source: ${sourceFilter}`, clear: () => setSourceFilter('') });
     if (localityFilter) chips.push({ key: 'loc', label: localityFilter, clear: () => setLocalityFilter('') });
     if (bhkFilter) chips.push({ key: 'bhk', label: bhkFilter, clear: () => setBhkFilter('') });
     if (furnishingFilter) chips.push({ key: 'furn', label: furnishingFilter, clear: () => setFurnishingFilter('') });
@@ -225,6 +238,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     statusFilter,
     subtypeFilter,
     ownershipFilter,
+    sourceFilter,
     localityFilter,
     bhkFilter,
     furnishingFilter,
@@ -244,6 +258,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
     setStatusFilter('');
     setSubtypeFilter('');
     setOwnershipFilter('');
+    setSourceFilter('');
     setLocalityFilter('');
     setBhkFilter('');
     setFurnishingFilter('');
@@ -445,7 +460,7 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
         {/* Collapsible Advanced Filters */}
         {showFilters && (
           <div className="space-y-2.5 pt-2.5 border-t border-[#F1F5F9] dark:border-[#1E3349]">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
               <select
                 value={subtypeFilter}
                 onChange={(e) => setSubtypeFilter(e.target.value)}
@@ -468,6 +483,19 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
                 {PROPERTY_OWNERSHIP_TYPES.map((o) => (
                   <option key={o} value={o}>
                     {o}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                className="rounded-lg border border-[#E2E8F0] bg-white px-2.5 py-2 text-xs dark:border-[#1E3349] dark:bg-[#0C141E]"
+              >
+                <option value="">All Sources</option>
+                {sourceOptions.map((s) => (
+                  <option key={s.id} value={s.name}>
+                    {s.name}
                   </option>
                 ))}
               </select>
@@ -724,7 +752,12 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
                           {pr.availability_status}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-[#525252] dark:text-[#A3A3A3]">{pr.ownership_type}</td>
+                      <td className="px-3 py-3 text-[#525252] dark:text-[#A3A3A3]">
+                        <div>{pr.ownership_type}</div>
+                        {pr.property_source && (
+                          <div className="text-[10px] text-[#737373]">{pr.property_source}</div>
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         {primaryContact ? (
                           <div>
@@ -814,7 +847,10 @@ export const PropertiesView: React.FC<PropertiesViewProps> = ({
                       </div>
                     </div>
                     <div className="pt-2.5 border-t border-[#E2E8F0] dark:border-[#1E3349] flex items-center justify-between text-[11px] text-[#737373]">
-                      <span>{pr.ownership_type}</span>
+                      <span>
+                        {pr.ownership_type}
+                        {pr.property_source ? ` · ${pr.property_source}` : ''}
+                      </span>
                       <span className="truncate font-medium text-[#16273A] dark:text-white">
                         {primaryContact ? `${primaryContact.contact_name} · ${primaryContact.mobile_number}` : '—'}
                       </span>

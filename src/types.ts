@@ -414,7 +414,7 @@ export interface ProjectDocumentMeta {
   uploaded_at: string;
 }
 
-function ordinalFloorLabel(n: number): string {
+export function ordinalFloorLabel(n: number): string {
   if (n === 0) return 'Ground Floor';
   const mod100 = n % 100;
   if (mod100 >= 11 && mod100 <= 13) return `${n}th Floor`;
@@ -431,6 +431,32 @@ function ordinalFloorLabel(n: number): string {
 }
 
 export const COMMERCIAL_FLOOR_OPTIONS: string[] = Array.from({ length: 46 }, (_, i) => ordinalFloorLabel(i));
+
+export function buildFloorOptionsUpTo(maxFloor: number): string[] {
+  const capped = Math.max(0, Math.min(200, Math.floor(maxFloor)));
+  return Array.from({ length: capped + 1 }, (_, i) => ordinalFloorLabel(i));
+}
+
+export function parseFloorNumber(floor: string | null | undefined): number | null {
+  if (!floor) return null;
+  const trimmed = floor.trim().toLowerCase();
+  if (!trimmed) return null;
+  if (trimmed === 'ground floor' || trimmed === 'ground' || trimmed === '0') return 0;
+  const wordMap: Record<string, number> = {
+    'first floor': 1,
+    'second floor': 2,
+    'third floor': 3,
+    'fourth floor': 4,
+    'fifth floor': 5,
+  };
+  if (trimmed in wordMap) return wordMap[trimmed];
+  const m = /^(\d+)(?:st|nd|rd|th)?\s*(?:floor)?$/i.exec(trimmed);
+  if (m) {
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+  return null;
+}
 
 export function getFloorRangeList(fromFloor: string | null | undefined, toFloor: string | null | undefined): string[] {
   const fromIdx = fromFloor ? COMMERCIAL_FLOOR_OPTIONS.indexOf(fromFloor) : -1;
@@ -672,6 +698,7 @@ export interface PropertyRecord {
   transaction_type: PropertyTransactionType;
   availability_status: PropertyAvailabilityStatus;
   ownership_type: PropertyOwnershipType;
+  property_source: string | null;
   block: string | null;
   floor: string | null;
   unit_number: string;

@@ -616,6 +616,7 @@
         "transaction_type": { "type": "string", "enum": ["Sale", "Rent"] },
         "availability_status": { "type": "string", "enum": ["Available", "On Hold", "Sold", "Rented"] },
         "ownership_type": { "type": "string", "enum": ["Owner", "Broker", "Developer", "Estate Manager"] },
+        "property_source": { "type": "string", "maxLength": 120, "description": "Source where this property originated (from lead_source masters)" },
         "block": { "type": "string", "maxLength": 60 },
         "floor": { "type": "string", "maxLength": 60 },
         "unit_number": { "type": "string", "minLength": 1, "maxLength": 60 },

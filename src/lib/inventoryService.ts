@@ -33,6 +33,7 @@ import {
   formatCommercialSubtypes,
   getFloorRangeList,
   parseCommercialSubtypes,
+  parseFloorNumber,
   type ApartmentCategory,
   type ApartmentUnitType,
   type BuildingAgeOption,
@@ -420,6 +421,7 @@ export function mapPropertyDoc(id: string, data: Record<string, unknown>): Prope
     )
       ? String(data.ownership_type)
       : 'Owner') as PropertyOwnershipType,
+    property_source: data.property_source ? String(data.property_source) : null,
     block: data.block ? String(data.block) : null,
     floor: data.floor ? String(data.floor) : null,
     unit_number: String(data.unit_number || ''),
@@ -1224,6 +1226,8 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
     throw new Error('Ownership Type must be Owner, Broker, Developer, or Estate Manager.');
   }
 
+  const propertySource = body.property_source ? String(body.property_source).trim().slice(0, 120) : null;
+
   const unitNumber = String(body.unit_number || '').trim().slice(0, 60);
   if (!unitNumber) {
     throw new Error('Unit Number is mandatory (e.g., A-1203, Shop 12).');
@@ -1231,6 +1235,12 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
 
   const block = body.block ? String(body.block).trim().slice(0, 60) : null;
   const floor = body.floor ? String(body.floor).trim().slice(0, 60) : null;
+  if (floor && project.total_floors !== null && project.total_floors >= 0) {
+    const floorNum = parseFloorNumber(floor);
+    if (floorNum !== null && floorNum > project.total_floors) {
+      throw new Error(`Selected floor (${floor}) exceeds the linked project's Total Floors (${project.total_floors}).`);
+    }
+  }
   const bhkConfig = body.bhk_config ? String(body.bhk_config).trim().slice(0, 60) : null;
   const configuredSizeId = body.configured_size_id ? String(body.configured_size_id).trim().slice(0, 128) : null;
   const configuredSizeLabel = body.configured_size_label
@@ -1368,6 +1378,7 @@ function sanitizePropertyPayload(body: Record<string, unknown>, project: Project
     transaction_type: transactionType,
     availability_status: availabilityStatus,
     ownership_type: ownershipType,
+    property_source: propertySource,
     block,
     floor,
     unit_number: unitNumber,
@@ -1971,7 +1982,11 @@ export async function handleInventoryRequest<T = unknown>(
 
   // ==================== PROJECTS ====================
   if (path === '/api/projects' && method === 'GET') {
-    const [projectsAll, propertiesAll] = await Promise.all([fetchActiveProjects(), fetchActiveProperties()]);
+    const lightweight = params.get('lightweight') === '1';
+    const [projectsAll, propertiesAll] = await Promise.all([
+      fetchActiveProjects(),
+      lightweight ? Promise.resolve([] as PropertyRecord[]) : fetchActiveProperties(),
+    ]);
     const propertyCounts: Record<string, number> = {};
     const propsByProject: Record<string, PropertyRecord[]> = {};
     for (const prop of propertiesAll) {
@@ -2014,7 +2029,7 @@ export async function handleInventoryRequest<T = unknown>(
         return false;
       }
       if (search) {
-        const hay = `${p.project_code} ${p.project_name} ${p.developer_name} ${p.locality} ${p.rera_number || ''}`.toLowerCase();
+        const hay = `${p.id} ${p.project_code} ${p.project_name} ${p.developer_name} ${p.locality} ${p.rera_number || ''}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;
@@ -2373,6 +2388,7 @@ export async function handleInventoryRequest<T = unknown>(
     const txType = params.get('transaction_type') || '';
     const status = params.get('availability_status') || '';
     const ownership = params.get('ownership_type') || '';
+    const propertySource = params.get('property_source') || '';
     const locality = params.get('locality') || '';
     const bhk = (params.get('bhk_config') || '').trim();
     const furnishing = (params.get('furnishing_status') || '').trim();
@@ -2392,6 +2408,7 @@ export async function handleInventoryRequest<T = unknown>(
       if (txType && p.transaction_type !== txType) return false;
       if (status && p.availability_status !== status) return false;
       if (ownership && p.ownership_type !== ownership) return false;
+      if (propertySource && p.property_source !== propertySource) return false;
       if (locality && p.locality !== locality) return false;
       if (bhk && (!p.bhk_config || p.bhk_config.trim().toLowerCase() !== bhk.toLowerCase())) return false;
       if (furnishing && p.furnishing_status !== furnishing) return false;
@@ -2410,7 +2427,7 @@ export async function handleInventoryRequest<T = unknown>(
       }
       if (search) {
         const contactStr = p.contacts.map((c) => `${c.contact_name} ${c.mobile_number}`).join(' ');
-        const hay = `${p.property_code} ${p.project_code} ${p.project_name} ${p.unit_number} ${p.block || ''} ${p.locality} ${p.bhk_config || ''} ${contactStr}`.toLowerCase();
+        const hay = `${p.property_code} ${p.project_code} ${p.project_name} ${p.unit_number} ${p.block || ''} ${p.locality} ${p.bhk_config || ''} ${p.property_source || ''} ${contactStr}`.toLowerCase();
         if (!hay.includes(search)) return false;
       }
       return true;

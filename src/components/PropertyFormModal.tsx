@@ -22,19 +22,20 @@ import {
   COMMERCIAL_FLOOR_OPTIONS,
   INVENTORY_AREA_UOMS,
   INVENTORY_RATE_UOMS,
-  INVENTORY_SIZE_TYPES,
   PROPERTY_AVAILABILITY_STATUSES,
   PROPERTY_FURNISHING_OPTIONS,
   PROPERTY_OWNERSHIP_TYPES,
+  buildFloorOptionsUpTo,
   getFloorRangeList,
   parseCommercialSubtypes,
+  parseFloorNumber,
   type InventoryAreaUom,
   type InventoryImageRecord,
   type InventoryRateUom,
-  type InventorySizeType,
   type MasterItem,
   type ProjectRecord,
   type ProjectSubType,
+  type ProjectType,
   type PropertyAvailabilityStatus,
   type PropertyContact,
   type PropertyFurnishingStatus,
@@ -110,6 +111,9 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     setActiveSection(current);
   };
 
+  const [projectTypeFilter, setProjectTypeFilter] = useState<ProjectType>(
+    seed?.project_type || preselectedProject?.project_type || 'Residential'
+  );
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [projectsLoading, setProjectsLoading] = useState(true);
   const [projectSearch, setProjectSearch] = useState('');
@@ -139,23 +143,13 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   const [ownershipType, setOwnershipType] = useState<PropertyOwnershipType>(
     seed?.ownership_type || 'Owner'
   );
+  const [propertySource, setPropertySource] = useState<string>(seed?.property_source || '');
 
   // Unit Details (Section 6.4)
   const [block, setBlock] = useState(seed?.block || '');
   const [floor, setFloor] = useState(seed?.floor || '');
   const [unitNumber, setUnitNumber] = useState(seed?.unit_number || '');
   const [bhkConfig, setBhkConfig] = useState(seed?.bhk_config || '');
-  const [configuredSizeId, setConfiguredSizeId] = useState(seed?.configured_size_id || '');
-  const [configuredSizeLabel, setConfiguredSizeLabel] = useState(seed?.configured_size_label || '');
-  const [configuredSizeValue, setConfiguredSizeValue] = useState(
-    seed?.configured_size_value != null ? String(seed.configured_size_value) : ''
-  );
-  const [configuredSizeType, setConfiguredSizeType] = useState<InventorySizeType>(
-    seed?.configured_size_type || 'Super Buildup'
-  );
-  const [configuredSizeUom, setConfiguredSizeUom] = useState<InventoryAreaUom>(
-    seed?.configured_size_uom || 'Sq. Ft.'
-  );
 
   // Pricing (Section 6.8)
   const [pricingBasis, setPricingBasis] = useState<PropertyPricingBasis>(
@@ -269,7 +263,9 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
   useEffect(() => {
     let active = true;
     setProjectsLoading(true);
-    apiFetch<{ projects: ProjectRecord[] }>('/api/projects')
+    apiFetch<{ projects: ProjectRecord[] }>(
+      `/api/projects?project_type=${encodeURIComponent(projectTypeFilter)}&lightweight=1`
+    )
       .then((res) => {
         if (!active) return;
         setProjects(res.projects);
@@ -283,22 +279,50 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     return () => {
       active = false;
     };
-  }, []);
+  }, [projectTypeFilter]);
 
   const selectedProject = useMemo(() => {
     const found = projects.find((p) => p.id === selectedProjectId);
     if (found) return found;
-    if (preselectedProject && preselectedProject.id === selectedProjectId) return preselectedProject;
+    if (
+      preselectedProject &&
+      preselectedProject.id === selectedProjectId &&
+      preselectedProject.project_type === projectTypeFilter
+    ) {
+      return preselectedProject;
+    }
     return null;
-  }, [projects, selectedProjectId, preselectedProject]);
+  }, [projects, selectedProjectId, preselectedProject, projectTypeFilter]);
 
   const filteredProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase();
     if (!q) return projects;
-    return projects.filter((p) =>
-      `${p.project_code} ${p.project_name} ${p.developer_name} ${p.locality}`.toLowerCase().includes(q)
-    );
+    const qNorm = q.replace(/[-_\s]/g, '');
+    return projects.filter((p) => {
+      const nameLower = p.project_name.toLowerCase();
+      const codeLower = p.project_code.toLowerCase();
+      const idLower = p.id.toLowerCase();
+      const codeNorm = codeLower.replace(/[-_\s]/g, '');
+      const idNorm = idLower.replace(/[-_\s]/g, '');
+      return (
+        nameLower.includes(q) ||
+        codeLower.includes(q) ||
+        idLower.includes(q) ||
+        (qNorm.length > 0 && (codeNorm.includes(qNorm) || idNorm.includes(qNorm)))
+      );
+    });
   }, [projects, projectSearch]);
+
+  const handleProjectTypeSwitch = (nextType: ProjectType) => {
+    if (nextType === projectTypeFilter) return;
+    setProjectTypeFilter(nextType);
+    setProjectSearch('');
+    setSelectedProjectId('');
+    setUnitSubtype(nextType === 'Commercial' ? 'Offices' : 'Apartments');
+    setBlock('');
+    setFloor('');
+    setBhkConfig('');
+  };
 
   const handleSelectProject = (projectId: string) => {
     setSelectedProjectId(projectId);
@@ -312,11 +336,19 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       setBlock('');
       setFloor('');
       setBhkConfig('');
-      setConfiguredSizeId('');
-      setConfiguredSizeLabel('');
-      setConfiguredSizeValue('');
     }
   };
+
+  const propertySourceOptions = useMemo(() => {
+    const active = masters
+      .filter((m) => m.category === 'lead_source' && m.is_active === 1)
+      .sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name))
+      .map((m) => m.name);
+    if (seed?.property_source && !active.includes(seed.property_source)) {
+      return [seed.property_source, ...active];
+    }
+    return active;
+  }, [masters, seed?.property_source]);
 
   const isApartmentsWithShowrooms =
     selectedProject?.project_type === 'Residential' &&
@@ -357,56 +389,21 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
     return bhkMasterOptions;
   }, [selectedProject, unitSubtype, block, bhkMasterOptions]);
 
-  const configuredSizeChoices = useMemo(() => {
-    if (!selectedProject) return [];
-    if (unitSubtype === 'Apartments') {
-      return selectedProject.apartment_configs
-        .filter((c) => (!block || c.block === block) && (!bhkConfig || c.bhk === bhkConfig))
-        .map((c) => {
-          const unitLabel =
-            c.unit_type === 'Penthouse'
-              ? [
-                  c.penthouse_type || 'Penthouse',
-                  c.terrace_area
-                    ? `Terrace ${c.terrace_area.toLocaleString('en-IN')} ${c.terrace_uom || c.uom}`
-                    : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              : c.unit_type || '';
-          return {
-            id: c.id,
-            label: `Block ${c.block} · ${c.bhk}${unitLabel ? ` · ${unitLabel}` : ''} · ${c.size.toLocaleString('en-IN')} ${c.uom}${
-              c.size_type ? ` (${c.size_type})` : ''
-            }`,
-            value: c.size,
-            size_type: c.size_type || null,
-            uom: c.uom,
-            block: c.block,
-            bhk: c.bhk,
-          };
-        });
-    }
-    if (unitSubtype === 'Showrooms' && selectedProject.showroom_configs.length > 0) {
-      return selectedProject.showroom_configs
-        .filter((c) => (!block || c.block === block) && (!floor || c.floor === floor))
-        .map((c) => ({
-          id: c.id,
-          label: `Block ${c.block} · ${c.floor} · ${c.size.toLocaleString('en-IN')} ${c.uom}${
-            c.size_type ? ` (${c.size_type})` : ''
-          }`,
-          value: c.size,
-          size_type: c.size_type || null,
-          uom: c.uom,
-          block: c.block,
-          floor: c.floor,
-        }));
-    }
-    return [];
-  }, [selectedProject, unitSubtype, block, bhkConfig, floor]);
-
   const floorChoices = useMemo(() => {
-    if (!selectedProject) return COMMERCIAL_FLOOR_OPTIONS;
+    if (!selectedProject) return [];
+    const maxBuildingFloors =
+      selectedProject.total_floors !== null && selectedProject.total_floors >= 0
+        ? selectedProject.total_floors
+        : null;
+
+    const capFloors = (list: string[]): string[] => {
+      if (maxBuildingFloors === null) return list;
+      return list.filter((fl) => {
+        const n = parseFloorNumber(fl);
+        return n === null || n <= maxBuildingFloors;
+      });
+    };
+
     if (selectedProject.project_type === 'Commercial') {
       const configs = selectedProject.commercial_configs || [];
       const matching = configs.filter((c) => !unitSubtype || c.subtype === unitSubtype);
@@ -419,19 +416,37 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
           }
         }
         if (set.size > 0) {
-          return COMMERCIAL_FLOOR_OPTIONS.filter((fl) => set.has(fl));
+          const ordered = COMMERCIAL_FLOOR_OPTIONS.filter((fl) => set.has(fl));
+          const capped = capFloors(ordered);
+          if (capped.length > 0) return capped;
         }
       }
-      const range = getFloorRangeList(
+      const legacyRange = getFloorRangeList(
         selectedProject.commercial_floor_from,
         selectedProject.commercial_floor_to
       );
-      return range.length > 0 ? range : COMMERCIAL_FLOOR_OPTIONS;
+      if (legacyRange.length > 0) {
+        const capped = capFloors(legacyRange);
+        if (capped.length > 0) return capped;
+      }
+      if (maxBuildingFloors !== null) {
+        return buildFloorOptionsUpTo(maxBuildingFloors);
+      }
+      return COMMERCIAL_FLOOR_OPTIONS;
     }
+
     if (unitSubtype === 'Showrooms' && selectedProject.showroom_configs.length > 0) {
-      const floors = Array.from(new Set(selectedProject.showroom_configs.map((c) => c.floor).filter(Boolean)));
-      return floors.length > 0 ? floors : COMMERCIAL_FLOOR_OPTIONS.slice(0, 6);
+      const floors = Array.from(
+        new Set(selectedProject.showroom_configs.map((c) => c.floor).filter(Boolean))
+      );
+      const capped = capFloors(floors);
+      if (capped.length > 0) return capped;
     }
+
+    if (maxBuildingFloors !== null) {
+      return buildFloorOptionsUpTo(maxBuildingFloors);
+    }
+
     return COMMERCIAL_FLOOR_OPTIONS;
   }, [selectedProject, unitSubtype]);
 
@@ -554,6 +569,15 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
       }
     }
 
+    if (floor && selectedProject.total_floors !== null && selectedProject.total_floors >= 0) {
+      const floorNum = parseFloorNumber(floor);
+      if (floorNum !== null && floorNum > selectedProject.total_floors) {
+        return setError(
+          `Selected floor (${floor}) exceeds the project's Total Floors (${selectedProject.total_floors}).`
+        );
+      }
+    }
+
     savingRef.current = true;
     setSaving(true);
     try {
@@ -563,15 +587,16 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
         transaction_type: transactionType,
         availability_status: availabilityStatus,
         ownership_type: ownershipType,
+        property_source: propertySource || null,
         block: block.trim() || null,
         floor: floor.trim() || null,
         unit_number: unitNumber.trim(),
         bhk_config: bhkConfig.trim() || null,
-        configured_size_id: configuredSizeId || null,
-        configured_size_label: configuredSizeLabel.trim() || null,
-        configured_size_value: configuredSizeValue ? Number(configuredSizeValue) : null,
-        configured_size_type: configuredSizeValue ? configuredSizeType : null,
-        configured_size_uom: configuredSizeValue ? configuredSizeUom : null,
+        configured_size_id: null,
+        configured_size_label: null,
+        configured_size_value: null,
+        configured_size_type: null,
+        configured_size_uom: null,
         pricing_basis: pricingBasis,
         price_rate: pricingBasis === 'per_area' && priceRate ? Number(priceRate) : null,
         price_rate_uom: pricingBasis === 'per_area' ? priceRateUom : null,
@@ -669,9 +694,9 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
         <div className="flex items-center gap-1.5 overflow-x-auto px-5 py-2 border-b border-[#E2E8F0] bg-[#F8FAFC]/80 shrink-0 dark:border-[#1E3349] dark:bg-[#0C141E]/80">
           {[
             { num: 1, label: '1. Project Link' },
-            { num: 2, label: '2. Unit & Status' },
-            { num: 3, label: '3. Pricing' },
-            { num: 4, label: '4. Areas & Specs' },
+            { num: 2, label: '2. Unit, Source & Floor' },
+            { num: 3, label: '3. Areas & Specs' },
+            { num: 4, label: '4. Pricing' },
             { num: 5, label: '5. Contacts' },
             { num: 6, label: '6. Photos & Notes' },
           ].map((tab) => (
@@ -724,22 +749,60 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               )}
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div>
-                <label className={labelCls}>Search Project Master</label>
+                <label className={labelCls}>Project Type *</label>
+                <div className="flex gap-2">
+                  {(['Residential', 'Commercial'] as const).map((pt) => (
+                    <button
+                      key={pt}
+                      type="button"
+                      onClick={() => handleProjectTypeSwitch(pt)}
+                      className={`flex-1 rounded-lg border py-2 text-xs font-semibold transition-colors ${
+                        projectTypeFilter === pt
+                          ? 'border-[#16273A] bg-[#16273A] text-white dark:border-[#C99B56] dark:bg-[#C99B56] dark:text-[#16273A]'
+                          : 'border-[#E2E8F0] text-[#525252] hover:bg-[#FBF6EE] dark:border-[#1E3349] dark:text-[#A3A3A3] dark:hover:bg-[#1A2C40]'
+                      }`}
+                    >
+                      {pt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className={labelCls}>Search Project (Name or Project ID)</label>
                 <div className="relative">
                   <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#737373]" />
                   <input
                     type="text"
                     value={projectSearch}
                     onChange={(e) => setProjectSearch(e.target.value)}
-                    placeholder="Type project name, code, developer, or locality..."
-                    className={`${inputCls} pl-8`}
+                    placeholder={`Search ${projectTypeFilter} project name or PRJ ID...`}
+                    className={`${inputCls} pl-8 pr-7`}
                   />
+                  {projectSearch && (
+                    <button
+                      type="button"
+                      onClick={() => setProjectSearch('')}
+                      aria-label="Clear project search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-[#737373] hover:text-[#16273A] dark:hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
+
               <div>
-                <label className={labelCls}>Select Project *</label>
+                <label className={labelCls}>
+                  Select {projectTypeFilter} Project *{' '}
+                  {!projectsLoading && (
+                    <span className="font-normal text-[#737373]">
+                      ({filteredProjects.length} {projectSearch.trim() ? 'matching' : 'loaded'})
+                    </span>
+                  )}
+                </label>
                 <select
                   value={selectedProjectId}
                   onChange={(e) => handleSelectProject(e.target.value)}
@@ -748,8 +811,18 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   className={inputCls}
                 >
                   <option value="">
-                    {projectsLoading ? 'Loading projects...' : 'Select an existing Project Master...'}
+                    {projectsLoading
+                      ? `Loading ${projectTypeFilter} projects...`
+                      : filteredProjects.length === 0
+                      ? `No matching ${projectTypeFilter} projects found`
+                      : `Select a ${projectTypeFilter} Project...`}
                   </option>
+                  {selectedProject &&
+                    !filteredProjects.some((p) => p.id === selectedProject.id) && (
+                      <option value={selectedProject.id}>
+                        {selectedProject.project_code} — {selectedProject.project_name} ({selectedProject.property_subtype} · {selectedProject.locality})
+                      </option>
+                    )}
                   {filteredProjects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.project_code} — {p.project_name} ({p.property_subtype} · {p.locality})
@@ -758,6 +831,49 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                 </select>
               </div>
             </div>
+
+            {projectSearch.trim() && !projectsLoading && (
+              <div className="rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 dark:border-[#1E3349] dark:bg-[#0C141E]">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-[#737373] mb-1.5">
+                  Quick Match ({filteredProjects.length})
+                </div>
+                {filteredProjects.length === 0 ? (
+                  <div className="text-xs text-[#737373] py-1">
+                    No {projectTypeFilter} project matches "{projectSearch.trim()}".
+                  </div>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {filteredProjects.slice(0, 20).map((p) => {
+                      const active = p.id === selectedProjectId;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            handleSelectProject(p.id);
+                            setProjectSearch('');
+                          }}
+                          className={`text-left rounded-lg border px-2.5 py-1.5 text-xs transition-colors ${
+                            active
+                              ? 'border-[#C99B56] bg-[#FBF6EE] text-[#16273A] dark:bg-[#2A2318] dark:text-[#C99B56]'
+                              : 'border-[#E2E8F0] bg-white hover:border-[#C99B56] dark:border-[#1E3349] dark:bg-[#121E2C]'
+                          }`}
+                        >
+                          <div className="font-semibold text-[#16273A] dark:text-white truncate">
+                            <span className="font-mono-tabular text-[#C99B56] mr-1.5">{p.project_code}</span>
+                            {p.project_name}
+                          </div>
+                          <div className="text-[10px] text-[#737373] truncate">
+                            {p.property_subtype} · {p.locality}
+                            {p.total_floors !== null ? ` · ${p.total_floors} Floors` : ''}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
 
             {selectedProject && (
               <div className="rounded-xl border border-[#C99B56]/40 bg-[#FBF6EE]/60 p-3.5 text-xs grid grid-cols-2 sm:grid-cols-4 gap-3 dark:bg-[#2A2318]/40 dark:border-[#C99B56]/30">
@@ -778,9 +894,10 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   <div className="font-semibold text-[#16273A] dark:text-white">{selectedProject.locality}</div>
                 </div>
                 <div>
-                  <div className="text-[10px] uppercase text-[#737373]">Type & Status</div>
+                  <div className="text-[10px] uppercase text-[#737373]">Type, Status & Floors</div>
                   <div className="font-semibold text-[#16273A] dark:text-white">
                     {selectedProject.project_type} · {selectedProject.project_status}
+                    {selectedProject.total_floors !== null ? ` · ${selectedProject.total_floors} Floors` : ''}
                   </div>
                 </div>
               </div>
@@ -796,7 +913,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               </h3>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
               {isApartmentsWithShowrooms || isMultiCommercialSubtypes ? (
                 <div>
                   <label className={labelCls}>
@@ -809,9 +926,6 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                       setUnitSubtype(e.target.value as ProjectSubType);
                       setBlock('');
                       setFloor('');
-                      setConfiguredSizeId('');
-                      setConfiguredSizeLabel('');
-                      setConfiguredSizeValue('');
                     }}
                     className={inputCls}
                   >
@@ -883,19 +997,32 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   ))}
                 </select>
               </div>
+
+              <div>
+                <label className={labelCls}>Property Source</label>
+                <select
+                  value={propertySource}
+                  onChange={(e) => setPropertySource(e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">Select Source...</option>
+                  {propertySourceOptions.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
 
-            {/* Block, Floor, Unit Number, BHK, Configured Size */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-4">
+            {/* Block, Floor, Unit Number, BHK */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div>
                 <label className={labelCls}>Block</label>
                 {blockOptions.length > 0 ? (
                   <select
                     value={block}
-                    onChange={(e) => {
-                      setBlock(e.target.value);
-                      setConfiguredSizeId('');
-                    }}
+                    onChange={(e) => setBlock(e.target.value)}
                     className={inputCls}
                   >
                     <option value="">Select Block</option>
@@ -917,15 +1044,36 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
               </div>
 
               <div>
-                <label className={labelCls}>Floor</label>
-                <select value={floor} onChange={(e) => setFloor(e.target.value)} className={inputCls}>
-                  <option value="">Select Floor</option>
+                <label className={labelCls}>
+                  Floor
+                  {selectedProject &&
+                  selectedProject.total_floors !== null &&
+                  selectedProject.total_floors >= 0 ? (
+                    <span className="ml-1 font-normal text-[#737373]">
+                      (Max {selectedProject.total_floors})
+                    </span>
+                  ) : null}
+                </label>
+                <select
+                  value={floor}
+                  onChange={(e) => setFloor(e.target.value)}
+                  disabled={!selectedProject}
+                  className={inputCls}
+                >
+                  <option value="">
+                    {selectedProject ? 'Select Floor' : 'Select project first...'}
+                  </option>
                   {floorChoices.map((fl) => (
                     <option key={fl} value={fl}>
                       {fl}
                     </option>
                   ))}
                 </select>
+                {selectedProject && floor && !floorChoices.includes(floor) && (
+                  <p className="mt-1 text-[10px] text-amber-600 dark:text-amber-400">
+                    Previously saved "{floor}" is outside this project&apos;s current floor range. Please choose a valid floor.
+                  </p>
+                )}
               </div>
 
               <div>
@@ -947,10 +1095,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   <label className={labelCls}>BHK / Configuration</label>
                   <select
                     value={bhkConfig}
-                    onChange={(e) => {
-                      setBhkConfig(e.target.value);
-                      setConfiguredSizeId('');
-                    }}
+                    onChange={(e) => setBhkConfig(e.target.value)}
                     className={inputCls}
                   >
                     <option value="">Select BHK</option>
@@ -962,179 +1107,34 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   </select>
                 </div>
               )}
-
-              <div className="sm:col-span-2">
-                <label className={labelCls}>Configured Size (from Project)</label>
-                {configuredSizeChoices.length > 0 ? (
-                  <select
-                    value={configuredSizeId}
-                    onChange={(e) => {
-                      const found = configuredSizeChoices.find((c) => c.id === e.target.value);
-                      if (found) {
-                        setConfiguredSizeId(found.id);
-                        setConfiguredSizeLabel(found.label);
-                        setConfiguredSizeValue(String(found.value));
-                        setConfiguredSizeType(found.size_type || 'Super Buildup');
-                        setConfiguredSizeUom(found.uom);
-                        setBlock(found.block);
-                        if ('bhk' in found && found.bhk) setBhkConfig(found.bhk);
-                        if ('floor' in found && found.floor) setFloor(found.floor);
-                      } else {
-                        setConfiguredSizeId('');
-                        setConfiguredSizeLabel('');
-                        setConfiguredSizeValue('');
-                      }
-                    }}
-                    className={inputCls}
-                  >
-                    <option value="">Select exact configured size...</option>
-                    {configuredSizeChoices.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <div className="flex gap-1.5">
-                    <input
-                      type="number"
-                      min="0"
-                      step="any"
-                      value={configuredSizeValue}
-                      onChange={(e) => {
-                        setConfiguredSizeValue(e.target.value);
-                        setConfiguredSizeLabel(
-                          e.target.value
-                            ? `${e.target.value} ${configuredSizeUom} (${configuredSizeType})`
-                            : ''
-                        );
-                      }}
-                      placeholder="Size"
-                      className={`${inputCls} flex-1 min-w-0`}
-                    />
-                    <select
-                      value={configuredSizeType}
-                      onChange={(e) => {
-                        const nextType = e.target.value as InventorySizeType;
-                        setConfiguredSizeType(nextType);
-                        if (configuredSizeValue) {
-                          setConfiguredSizeLabel(
-                            `${configuredSizeValue} ${configuredSizeUom} (${nextType})`
-                          );
-                        }
-                      }}
-                      className="w-28 shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-2 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
-                    >
-                      {INVENTORY_SIZE_TYPES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      value={configuredSizeUom}
-                      onChange={(e) => {
-                        const nextUom = e.target.value as InventoryAreaUom;
-                        setConfiguredSizeUom(nextUom);
-                        if (configuredSizeValue) {
-                          setConfiguredSizeLabel(
-                            `${configuredSizeValue} ${nextUom} (${configuredSizeType})`
-                          );
-                        }
-                      }}
-                      className="w-24 shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-2 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
-                    >
-                      {INVENTORY_AREA_UOMS.map((u) => (
-                        <option key={u} value={u}>
-                          {u}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-              </div>
             </div>
           </section>
 
-          {/* SECTION 3: MANDATORY PROPERTY-SPECIFIC PRICING */}
-          <section data-form-section="3" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+          {/* SECTION 3: AREA MEASUREMENTS & UNIT SPECIFICATIONS (BEFORE PRICING) */}
+          <section data-form-section="3" className="space-y-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
-              3. Property-Specific {transactionType === 'Rent' ? 'Rent Pricing' : 'Asking Sale Pricing'} (Mandatory)
+              3. Area Measurements & Unit Specifications
             </h3>
 
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setPricingBasis('total_price')}
-                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-                  pricingBasis === 'total_price'
-                    ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
-                    : 'border border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
-                }`}
-              >
-                {transactionType === 'Rent' ? 'Total Monthly Rent' : 'Total Unit Price'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPricingBasis('per_area')}
-                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
-                  pricingBasis === 'per_area'
-                    ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
-                    : 'border border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
-                }`}
-              >
-                Per-Area Rate ({transactionType === 'Rent' ? 'Rent / Area' : 'Rate / Area'})
-              </button>
-            </div>
-
-            {pricingBasis === 'total_price' ? (
-              <div className="max-w-md space-y-1">
-                <label className={labelCls}>
-                  {transactionType === 'Rent' ? 'Monthly Rent Amount (₹) *' : 'Asking Sale Price (₹) *'}
-                </label>
-                <div className="flex items-center gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className={labelCls}>Super Built-up Area (Optional)</label>
+                <div className="flex gap-1.5">
                   <input
                     type="number"
-                    min="1"
+                    min="0"
                     step="any"
-                    value={totalPrice}
-                    onChange={(e) => setTotalPrice(e.target.value)}
-                    placeholder={transactionType === 'Rent' ? 'e.g. 65000' : 'e.g. 14500000'}
-                    required
-                    className={inputCls}
+                    value={superBuiltUpArea}
+                    onChange={(e) => setSuperBuiltUpArea(e.target.value)}
+                    placeholder="Area"
+                    className={`${inputCls} flex-1 min-w-0`}
                   />
-                  {totalPrice && Number(totalPrice) > 0 && (
-                    <span className="shrink-0 text-xs font-semibold text-[#C99B56]">
-                      ₹{formatAmountInWords(totalPrice)}
-                    </span>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
-                <div>
-                  <label className={labelCls}>
-                    {transactionType === 'Rent' ? 'Rent Rate (₹) *' : 'Sale Rate (₹) *'}
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    step="any"
-                    value={priceRate}
-                    onChange={(e) => setPriceRate(e.target.value)}
-                    placeholder={transactionType === 'Rent' ? 'e.g. 75' : 'e.g. 7800'}
-                    required
-                    className={inputCls}
-                  />
-                </div>
-                <div>
-                  <label className={labelCls}>Rate UOM *</label>
                   <select
-                    value={priceRateUom}
-                    onChange={(e) => setPriceRateUom(e.target.value as InventoryRateUom)}
-                    className={inputCls}
+                    value={superBuiltUpAreaUom}
+                    onChange={(e) => setSuperBuiltUpAreaUom(e.target.value as InventoryAreaUom)}
+                    className="w-[84px] shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-1.5 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
                   >
-                    {INVENTORY_RATE_UOMS.map((u) => (
+                    {INVENTORY_AREA_UOMS.map((u) => (
                       <option key={u} value={u}>
                         {u}
                       </option>
@@ -1142,16 +1142,7 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   </select>
                 </div>
               </div>
-            )}
-          </section>
 
-          {/* SECTION 4: OPTIONAL AREA DETAILS & CONDITIONAL FEATURES */}
-          <section data-form-section="4" className="space-y-4 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
-              4. Area Measurements & Unit Specifications
-            </h3>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className={labelCls}>Carpet Area (Optional)</label>
                 <div className="flex gap-1.5">
@@ -1193,32 +1184,6 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                   <select
                     value={builtUpAreaUom}
                     onChange={(e) => setBuiltUpAreaUom(e.target.value as InventoryAreaUom)}
-                    className="w-[84px] shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-1.5 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
-                  >
-                    {INVENTORY_AREA_UOMS.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className={labelCls}>Super Built-up Area (Optional)</label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    min="0"
-                    step="any"
-                    value={superBuiltUpArea}
-                    onChange={(e) => setSuperBuiltUpArea(e.target.value)}
-                    placeholder="Area"
-                    className={`${inputCls} flex-1 min-w-0`}
-                  />
-                  <select
-                    value={superBuiltUpAreaUom}
-                    onChange={(e) => setSuperBuiltUpAreaUom(e.target.value as InventoryAreaUom)}
                     className="w-[84px] shrink-0 rounded-lg border border-[#E2E8F0] bg-white px-1.5 py-2 text-xs text-[#16273A] focus:border-[#C99B56] focus:outline-none dark:border-[#1E3349] dark:bg-[#0C141E] dark:text-white"
                   >
                     {INVENTORY_AREA_UOMS.map((u) => (
@@ -1440,6 +1405,95 @@ export const PropertyFormModal: React.FC<PropertyFormModalProps> = ({
                       className={inputCls}
                     />
                   </div>
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* SECTION 4: MANDATORY PROPERTY-SPECIFIC PRICING (AFTER AREA MEASUREMENTS) */}
+          <section data-form-section="4" className="space-y-3 pt-4 border-t border-[#E2E8F0] dark:border-[#1E3349] scroll-mt-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#C99B56]">
+              4. Property-Specific {transactionType === 'Rent' ? 'Rent Pricing' : 'Asking Sale Pricing'} (Mandatory)
+            </h3>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setPricingBasis('total_price')}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  pricingBasis === 'total_price'
+                    ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                    : 'border border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
+                }`}
+              >
+                {transactionType === 'Rent' ? 'Total Monthly Rent' : 'Total Unit Price'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPricingBasis('per_area')}
+                className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                  pricingBasis === 'per_area'
+                    ? 'bg-[#16273A] text-white dark:bg-[#C99B56] dark:text-[#16273A]'
+                    : 'border border-[#E2E8F0] text-[#525252] dark:border-[#1E3349] dark:text-[#A3A3A3]'
+                }`}
+              >
+                Per-Area Rate ({transactionType === 'Rent' ? 'Rent / Area' : 'Rate / Area'})
+              </button>
+            </div>
+
+            {pricingBasis === 'total_price' ? (
+              <div className="max-w-md space-y-1">
+                <label className={labelCls}>
+                  {transactionType === 'Rent' ? 'Monthly Rent Amount (₹) *' : 'Asking Sale Price (₹) *'}
+                </label>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={totalPrice}
+                    onChange={(e) => setTotalPrice(e.target.value)}
+                    placeholder={transactionType === 'Rent' ? 'e.g. 65000' : 'e.g. 14500000'}
+                    required
+                    className={inputCls}
+                  />
+                  {totalPrice && Number(totalPrice) > 0 && (
+                    <span className="shrink-0 text-xs font-semibold text-[#C99B56]">
+                      ₹{formatAmountInWords(totalPrice)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-w-md">
+                <div>
+                  <label className={labelCls}>
+                    {transactionType === 'Rent' ? 'Rent Rate (₹) *' : 'Sale Rate (₹) *'}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    step="any"
+                    value={priceRate}
+                    onChange={(e) => setPriceRate(e.target.value)}
+                    placeholder={transactionType === 'Rent' ? 'e.g. 75' : 'e.g. 7800'}
+                    required
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls}>Rate UOM *</label>
+                  <select
+                    value={priceRateUom}
+                    onChange={(e) => setPriceRateUom(e.target.value as InventoryRateUom)}
+                    className={inputCls}
+                  >
+                    {INVENTORY_RATE_UOMS.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
             )}

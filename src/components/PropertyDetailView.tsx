@@ -257,6 +257,11 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
               <span className="rounded border border-[#E2E8F0] px-2 py-0.5 text-[11px] font-medium text-[#525252] dark:border-[#1E3349] dark:text-[#D4D4D4]">
                 Ownership: {property.ownership_type}
               </span>
+              {property.property_source && (
+                <span className="rounded border border-[#C99B56]/40 bg-[#FBF6EE] px-2 py-0.5 text-[11px] font-medium text-[#16273A] dark:bg-[#2A2318] dark:text-[#C99B56]">
+                  Source: {property.property_source}
+                </span>
+              )}
             </div>
 
             <h1 className="text-xl font-bold text-[#16273A] dark:text-white flex items-center gap-2">
@@ -334,19 +339,31 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
               <div className="text-[11px] text-[#737373]">BHK / Configuration</div>
               <div className="font-semibold">{property.bhk_config || '—'}</div>
             </div>
-            <div className="col-span-2">
-              <div className="text-[11px] text-[#737373]">Configured Size (from Project)</div>
-              <div className="font-semibold font-mono-tabular">
-                {property.configured_size_label
-                  ? property.configured_size_label
-                  : property.configured_size_value
-                  ? `${property.configured_size_value.toLocaleString('en-IN')} ${property.configured_size_uom || ''}${
-                      property.configured_size_type ? ` (${property.configured_size_type})` : ''
-                    }`
-                  : '—'}
-              </div>
+            <div>
+              <div className="text-[11px] text-[#737373]">Property Source</div>
+              <div className="font-semibold">{property.property_source || '—'}</div>
             </div>
+            {(property.configured_size_label || property.configured_size_value !== null) && (
+              <div className="col-span-2">
+                <div className="text-[11px] text-[#737373]">Configured Size (Legacy)</div>
+                <div className="font-semibold font-mono-tabular">
+                  {property.configured_size_label
+                    ? property.configured_size_label
+                    : `${property.configured_size_value?.toLocaleString('en-IN')} ${property.configured_size_uom || ''}${
+                        property.configured_size_type ? ` (${property.configured_size_type})` : ''
+                      }`}
+                </div>
+              </div>
+            )}
 
+            {property.super_built_up_area !== null && (
+              <div>
+                <div className="text-[11px] text-[#737373]">Super Built-up Area</div>
+                <div className="font-semibold font-mono-tabular">
+                  {property.super_built_up_area.toLocaleString('en-IN')} {property.super_built_up_area_uom}
+                </div>
+              </div>
+            )}
             {property.carpet_area !== null && (
               <div>
                 <div className="text-[11px] text-[#737373]">Carpet Area</div>
@@ -360,14 +377,6 @@ export const PropertyDetailView: React.FC<PropertyDetailViewProps> = ({
                 <div className="text-[11px] text-[#737373]">Built-up Area</div>
                 <div className="font-semibold font-mono-tabular">
                   {property.built_up_area.toLocaleString('en-IN')} {property.built_up_area_uom}
-                </div>
-              </div>
-            )}
-            {property.super_built_up_area !== null && (
-              <div>
-                <div className="text-[11px] text-[#737373]">Super Built-up Area</div>
-                <div className="font-semibold font-mono-tabular">
-                  {property.super_built_up_area.toLocaleString('en-IN')} {property.super_built_up_area_uom}
                 </div>
               </div>
             )}

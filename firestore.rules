@@ -601,7 +601,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'property_code', 'project_id', 'project_code', 'project_name', 'project_type',
-          'property_subtype', 'locality', 'transaction_type', 'availability_status', 'ownership_type',
+          'property_subtype', 'locality', 'transaction_type', 'availability_status', 'ownership_type', 'property_source',
           'block', 'floor', 'unit_number', 'bhk_config', 'configured_size_id', 'configured_size_label',
           'configured_size_value', 'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom',
           'total_price', 'carpet_area', 'carpet_area_uom', 'built_up_area', 'built_up_area_uom',
@@ -627,6 +627,7 @@ service cloud.firestore {
         && data.transaction_type in ['Sale', 'Rent']
         && data.availability_status in ['Available', 'On Hold', 'Sold', 'Rented']
         && data.ownership_type in ['Owner', 'Broker', 'Developer', 'Estate Manager']
+        && isOptionalString(data, 'property_source', 120)
         && isOptionalString(data, 'block', 60)
         && isOptionalString(data, 'floor', 60)
         && data.unit_number is string && data.unit_number.size() >= 1 && data.unit_number.size() <= 60
@@ -1227,7 +1228,7 @@ service cloud.firestore {
             && incoming().is_deleted == false
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'project_id', 'project_code', 'project_name', 'project_type', 'property_subtype', 'locality',
-              'transaction_type', 'availability_status', 'ownership_type', 'block', 'floor', 'unit_number',
+              'transaction_type', 'availability_status', 'ownership_type', 'property_source', 'block', 'floor', 'unit_number',
               'bhk_config', 'configured_size_id', 'configured_size_label', 'configured_size_value',
               'configured_size_type', 'configured_size_uom', 'pricing_basis', 'price_rate', 'price_rate_uom', 'total_price',
               'carpet_area', 'carpet_area_uom', 'built_up_area', 'built_up_area_uom',
